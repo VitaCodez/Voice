@@ -103,6 +103,10 @@ export const VoiceEngine = {
     return Bend.clamp_pos(safeNat(posMs), safeNat(durationMs));
   },
 
+  clampInSpan(localMs: number, spanDurationMs: number): number {
+    return Bend.clamp_in_span(safeNat(localMs), safeNat(spanDurationMs));
+  },
+
   rewind(posMs: number, skipMs: number): number {
     return Bend.rewind(safeNat(posMs), safeNat(skipMs));
   },

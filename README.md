@@ -1,6 +1,6 @@
 # Voice Desktop
 
-A fast, lightweight, native **Tauri 2 + Rust** rewrite of [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice) adapted for PC (Spotify-desktop-style sidebar, persistent bottom player bar, collapsible chapters/bookmarks inspector, and full-screen cover-themed Aurora player), powered by **Bend 2** with **26 formal mathematical proofs** (`LAWS.bend` + `PROOF.bend`) and **parallel divide-and-conquer core algorithms**.
+A fast, lightweight, native **Tauri 2 + Rust** rewrite of [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice) adapted for PC (Spotify-desktop-style sidebar, persistent bottom player bar, collapsible chapters/bookmarks inspector, and full-screen cover-themed Aurora player), powered by **Bend 2** with **28 formal mathematical proofs** (`LAWS.bend` + `PROOF.bend`) and **parallel divide-and-conquer core algorithms**.
 
 ## Architecture
 
@@ -14,7 +14,7 @@ A fast, lightweight, native **Tauri 2 + Rust** rewrite of [Voice Audiobook Playe
   - `bend/voice.bend` — Unified library module compiled via `bend bend/voice.bend -o src/generated/voice-bend.mjs`.
   - `bend/cli.bend` — Standalone parallel CLI entrypoint with `!` GPU/multi-core dispatch (`bend bend/cli.bend -o build/voice-engine.c`).
 - **Formal Verification (`LAWS.bend` & `PROOF.bend`)**:
-  - 26 formal safety, bounds, monotonicity, sync convergence, and parallel-equivalence laws mechanically proven with zero `@unsafe` definitions.
+  - 28 formal safety, bounds, monotonicity, sync convergence, and parallel-equivalence laws mechanically proven with zero `@unsafe` definitions.
 - **Native Rust / Tauri 2 Desktop Shell (`src-tauri/`)**:
   - Zero bundled Chromium / zero Node runtime — uses Windows' built-in Edge WebView2 for a tiny native `.exe` and low RAM usage.
   - Custom `voice-media` HTTP `206 Partial Content` byte-range streaming protocol in Rust for instant seeking across multi-hour M4B/MP3/M4A/FLAC/OGG/WAV audiobooks — both local files and direct **Google Drive** streams with optional offline caching.
@@ -27,7 +27,7 @@ A fast, lightweight, native **Tauri 2 + Rust** rewrite of [Voice Audiobook Playe
 ## Commands
 
 ```bash
-# 1. Verify all 26 formal laws in LAWS.bend via PROOF.bend
+# 1. Verify all 28 formal laws in LAWS.bend via PROOF.bend
 npm run bend:prove
 # (or directly: bend PROOF.bend)
 

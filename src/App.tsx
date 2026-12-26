@@ -1131,7 +1131,9 @@ export const App: React.FC = () => {
                     className={`shelf-book-btn ${isSel ? "is-active" : ""}`}
                     onClick={() => {
                       setActiveBookId(b.id);
-                      audioRef.current?.loadBook(b, false);
+                      if (activeBook?.id !== b.id) {
+                        audioRef.current?.loadBook(b, false);
+                      }
                       setNavTab("player");
                     }}
                   >

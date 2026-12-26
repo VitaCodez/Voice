@@ -4,6 +4,21 @@ import Bend from "../src/generated/voice-bend.mjs";
 // 1. Playback clamping & state machine laws
 assert.equal(Bend.clamp_pos(5000, 3000), 3000);
 assert.equal(Bend.clamp_pos(1200, 3000), 1200);
+assert.equal(Bend.clamp_in_span(1710106, 1706182), 1706181);
+assert.equal(Bend.clamp_in_span(500000, 1706182), 500000);
+assert.equal(Bend.clamp_in_span(100, 0), 0);
+// Eragon regression: MP3 bitrate-estimated overshoot stays strictly inside chapter 17
+const eragonSpan = {
+  $: "Con",
+  head: { $: "ChapterSpan", index: 17, start_ms: 15850899, duration_ms: 1706182 },
+  tail: {
+    $: "Con",
+    head: { $: "ChapterSpan", index: 18, start_ms: 17557081, duration_ms: 811795 },
+    tail: { $: "Nil" },
+  },
+};
+const safeOvershootGlobal = 15850899 + Bend.clamp_in_span(1710106, 1706182);
+assert.equal(Bend.chapter_at_pos(eragonSpan, safeOvershootGlobal).index, 17);
 assert.equal(Bend.rewind(1000, 5000), 0);
 assert.equal(Bend.rewind(5000, 0), 5000);
 assert.equal(Bend.fast_forward(2800, 3000, 500), 3000);

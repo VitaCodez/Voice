@@ -11,7 +11,7 @@ import ./bend/sync.bend as Sync
 # ============================================================================
 # Every law below is mechanically proven in PROOF.bend and checked by running:
 #   bend PROOF.bend
-# No commit is valid unless all 20 laws check with ALL PROOFS CHECK.
+# No commit is valid unless all 28 laws check with ALL PROOFS CHECK.
 
 # --- 1. Playback Position & Seeking Safety Laws ---
 
@@ -19,6 +19,17 @@ law clamp_pos_le_duration:
   for +pos: Nat
   for +dur: Nat
   {Nat.is_le(Playback.clamp_pos(pos, dur), dur) == True{} : Bool}
+
+law clamp_in_span_strict_lt:
+  for +local: Nat
+  for +d: Nat
+  {Nat.is_lt(Playback.clamp_in_span(local, 1n+d), 1n+d) == True{} : Bool}
+
+law clamp_in_span_preserves_in_range:
+  for +local: Nat
+  for +d: Nat
+  for h: {Nat.is_lt(local, 1n+d) == True{} : Bool}
+  {Playback.clamp_in_span(local, 1n+d) == local : Nat}
 
 law clamp_pos_idempotent:
   for +pos: Nat

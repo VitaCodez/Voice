@@ -8,6 +8,15 @@ import ./types.bend as T
 def clamp_pos(+pos: Nat, +duration: Nat) -> Nat:
   Nat.min(pos, duration)
 
+# Clamps a raw local audio timestamp strictly inside a file span [0, span_dur),
+# preventing bitrate-estimated MP3 overshoots from spilling into a different chapter file.
+def clamp_in_span(+local_ms: Nat, +span_dur: Nat) -> Nat:
+  match span_dur:
+    case 0n:
+      0n
+    case 1n+d:
+      Nat.min(local_ms, d)
+
 # Rewinds by `skip_ms`, saturating cleanly at 0.
 def rewind(+pos: Nat, +skip_ms: Nat) -> Nat:
   Nat.sub(pos, skip_ms)

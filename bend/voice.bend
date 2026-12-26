@@ -16,6 +16,9 @@ import ./sync.bend as Sync
 def clamp_pos(pos: Nat, duration: Nat) -> Nat:
   Playback.clamp_pos(pos, duration)
 
+def clamp_in_span(local_ms: Nat, span_dur: Nat) -> Nat:
+  Playback.clamp_in_span(local_ms, span_dur)
+
 def rewind(pos: Nat, skip_ms: Nat) -> Nat:
   Playback.rewind(pos, skip_ms)
 

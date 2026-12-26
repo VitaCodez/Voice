@@ -10,7 +10,7 @@ import ./bend/sync.bend as Sync
 # ============================================================================
 # Voice Desktop — Constructive Proofs of LAWS.bend (PROOF.bend)
 # ============================================================================
-# Run `bend PROOF.bend` to verify all 21 laws mathematically.
+# Run `bend PROOF.bend` to verify all 28 laws mathematically.
 
 # --- Shared Arithmetic & Order Lemmas ---
 
@@ -137,6 +137,42 @@ def list_sum_append(+xs: List<&2, Nat>, +ys: List<&2, Nat>) ->
 
 def Laws.clamp_pos_le_duration(pos, dur):
   nat_min_le_r(pos, dur)
+
+def nat_le_imp_lt_succ(+a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) ->
+  {Nat.is_lt(a, 1n+b) == True{} : Bool}:
+  match a b:
+    case 0n _:
+      {==}
+    case 1n+ap 0n:
+      absurd_ft({Nat.is_lt(1n+ap, 1n) == True{} : Bool}, h)
+    case 1n+ap 1n+bp:
+      nat_le_imp_lt_succ(ap, bp, h)
+
+def nat_lt_zero_false(+x: Nat, h: {Nat.is_lt(x, 0n) == True{} : Bool}) -> Empty:
+  match x:
+    case 0n:
+      false_to_empty(h)
+    case 1n+xp:
+      false_to_empty(h)
+
+def nat_min_l_of_lt_succ(+a: Nat, +b: Nat, h: {Nat.is_lt(a, 1n+b) == True{} : Bool}) ->
+  {Nat.min(a, b) == a : Nat}:
+  match a b:
+    case 0n 0n:
+      {==}
+    case 0n 1n+bp:
+      {==}
+    case 1n+ap 0n:
+      absurd_empty({Nat.min(1n+ap, 0n) == 1n+ap : Nat}, nat_lt_zero_false(ap, h))
+    case 1n+ap 1n+bp:
+      %nat_min_l_of_lt_succ(ap, bp, h) : {1n+Nat.min(ap, bp) == 1n+_ : Nat}
+      {==}
+
+def Laws.clamp_in_span_strict_lt(local, d):
+  nat_le_imp_lt_succ(Nat.min(local, d), d, nat_min_le_r(local, d))
+
+def Laws.clamp_in_span_preserves_in_range(local, d, h):
+  nat_min_l_of_lt_succ(local, d, h)
 
 def Laws.clamp_pos_idempotent(pos, dur):
   nat_min_idemp(pos, dur)
