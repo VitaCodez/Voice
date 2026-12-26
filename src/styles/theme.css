@@ -143,11 +143,38 @@ code {
   position: fixed;
   top: 0;
   left: 0;
-  right: 140px;
-  height: 36px;
-  -webkit-app-region: drag;
+  right: 138px;
+  height: 14px;
   z-index: 40;
-  pointer-events: none;
+}
+
+.win-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 38px;
+  display: flex;
+  align-items: stretch;
+  z-index: 55;
+}
+
+.win-btn {
+  width: 46px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: var(--m3-on-surface-variant);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.win-btn:hover {
+  background: color-mix(in srgb, var(--m3-on-surface) 10%, transparent);
+  color: var(--m3-on-surface);
+}
+
+.win-btn.win-close:hover {
+  background: #e81123;
+  color: #ffffff;
 }
 
 .voice-body {

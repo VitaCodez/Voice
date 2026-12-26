@@ -1,6 +1,6 @@
 # Voice Desktop
 
-A calm, Material 3 Expressive desktop rewrite of [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice) adapted for PC (Spotify-desktop-style sidebar, persistent bottom player bar, collapsible chapters/bookmarks inspector, and full-screen cover-themed Aurora player), powered by **Bend 2** with **formal mathematical proofs** (`LAWS.bend` + `PROOF.bend`) and **parallel divide-and-conquer core algorithms**.
+A fast, lightweight, native **Tauri 2 + Rust** rewrite of [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice) adapted for PC (Spotify-desktop-style sidebar, persistent bottom player bar, collapsible chapters/bookmarks inspector, and full-screen cover-themed Aurora player), powered by **Bend 2** with **21 formal mathematical proofs** (`LAWS.bend` + `PROOF.bend`) and **parallel divide-and-conquer core algorithms**.
 
 ## Architecture
 
@@ -14,12 +14,12 @@ A calm, Material 3 Expressive desktop rewrite of [Voice Audiobook Player](https:
   - `bend/cli.bend` — Standalone parallel CLI entrypoint with `!` GPU/multi-core dispatch (`bend bend/cli.bend -o build/voice-engine.c`).
 - **Formal Verification (`LAWS.bend` & `PROOF.bend`)**:
   - 21 formal safety, bounds, monotonicity, and parallel-equivalence laws mechanically proven with zero `@unsafe` definitions.
-- **Desktop Shell (`electron/`)**:
-  - Frameless native Electron window with dynamic `titleBarOverlay` synced to Voice's active Material 3 palette.
-  - Custom `voice-media://` HTTP 206 byte-range audio streaming for instant seeking across multi-hour M4B/MP3/M4A/FLAC/OGG/WAV audiobooks.
-  - Local folder scanner & drag-and-drop import using `ffprobe`/`ffmpeg` for chapters & embedded cover art, plus Audiobookshelf server support.
+- **Native Rust / Tauri 2 Desktop Shell (`src-tauri/`)**:
+  - Zero bundled Chromium / zero Node runtime — uses Windows' built-in Edge WebView2 for a tiny native `.exe` and low RAM usage.
+  - Custom `voice-media` HTTP `206 Partial Content` byte-range streaming protocol in Rust for instant seeking across multi-hour M4B/MP3/M4A/FLAC/OGG/WAV audiobooks.
+  - Multi-threaded local folder scanner (`std::thread::scope` + `ffprobe`/`ffmpeg`) for parallel chapter & embedded cover extraction, native OS dialogs, drag-and-drop file/folder import, persistent JSON store, and native Audiobookshelf REST client.
 - **Material 3 Expressive Desktop UI (`src/`)**:
-  - Authentic `Literata` optical-size serif typography, morphing `Cookie9Sided ↔ Squircle` play button, animated `WavySeekBar` with `"Back to MM:SS"` jump-back pill, segmented `BookBar` with lifted category pins, animated cover-themed `AuroraBackground` with starry Night Mode during sleep timer, Settings islands with live Theme previews & 6 color schemes, and real Web Audio playback with Volume Boost & Trim Silence.
+  - Authentic `Literata` optical-size serif typography, morphing `Cookie9Sided ↔ Squircle` play button, animated `WavySeekBar` with `"Back to MM:SS"` jump-back pill, segmented `BookBar` with lifted category pins, animated cover-themed `AuroraBackground` with starry Night Mode during sleep timer, Settings islands with live Theme previews & 6 color schemes, and Web Audio playback with Volume Boost & Trim Silence.
 
 ## Commands
 
@@ -28,15 +28,19 @@ A calm, Material 3 Expressive desktop rewrite of [Voice Audiobook Player](https:
 npm run bend:prove
 # (or directly: bend PROOF.bend)
 
-# 2. Build the Bend 2 core engine (.mjs)
+# 2. Build the Bend 2 core engine (.mjs) & run runtime tests
 npm run bend:build
+npm run test:bend
 
-# 3. Also emit parallel multi-core/GPU C source
+# 3. Emit parallel multi-core/GPU C source
 npm run bend:c
 
-# 4. Run Voice Desktop in development mode
+# 4. Run Voice Desktop in Tauri 2 dev mode
 npm run dev
 
-# 5. Build and launch Voice Desktop
-npm start
+# 5. Build lightweight native release executable (src-tauri/target/release/voice-desktop.exe)
+npm run build:exe
+
+# 6. Build full Windows installer (.msi / .exe NSIS)
+npm run build
 ```

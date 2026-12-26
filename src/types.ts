@@ -163,28 +163,3 @@ export interface PersistedVoiceState {
   weeklyMinutes: number[]; // Mon..Sun
   audiobookshelf: AudiobookshelfConfig | null;
 }
-
-export interface VoiceDesktopAPI {
-  isElectron: boolean;
-  setTitleBarColors: (colors: { backgroundColor: string; symbolColor: string }) => Promise<void>;
-  loadState: () => Promise<PersistedVoiceState | null>;
-  saveState: (state: PersistedVoiceState) => Promise<boolean>;
-  pickFolder: () => Promise<string | null>;
-  pickAudioFiles: () => Promise<Book[]>;
-  scanFolder: (folderPath: string) => Promise<Book[]>;
-  importDroppedPaths: (paths: string[]) => Promise<Book[]>;
-  getPathForFile: (file: File) => string;
-  openExternal: (url: string) => Promise<void>;
-  absLogin: (creds: { serverUrl: string; username: string; password: string }) => Promise<{
-    serverUrl: string;
-    token: string;
-    username: string;
-  }>;
-  absFetchBooks: (conn: { serverUrl: string; token: string }) => Promise<Book[]>;
-}
-
-declare global {
-  interface Window {
-    voiceDesktop?: VoiceDesktopAPI;
-  }
-}

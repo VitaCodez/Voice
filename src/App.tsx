@@ -24,7 +24,9 @@ import {
   extractCoverSeedFromUrl,
   formatTime,
 } from "./bend/engine";
+import { WindowControls } from "./components/WindowControls";
 import { createInitialDemoState, DEFAULT_SETTINGS } from "./data/demoLibrary";
+import { DesktopBridge } from "./desktop/bridge";
 import {
   AudioOptionsModal,
   EditBookModal,
@@ -149,14 +151,14 @@ export const App: React.FC = () => {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   }, []);
 
-  // Load persisted state from Electron IPC or localStorage
+  // Load persisted state from native Tauri backend or localStorage
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         let saved: PersistedVoiceState | null = null;
-        if (window.voiceDesktop) {
-          saved = await window.voiceDesktop.loadState();
+        if (DesktopBridge.isDesktop()) {
+          saved = await DesktopBridge.loadState();
         } else {
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) saved = JSON.parse(raw);
@@ -195,8 +197,8 @@ export const App: React.FC = () => {
         weeklyMinutes,
         audiobookshelf,
       };
-      if (window.voiceDesktop) {
-        window.voiceDesktop.saveState(payload).catch(() => {});
+      if (DesktopBridge.isDesktop()) {
+        DesktopBridge.saveState(payload).catch(() => {});
       } else {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -286,12 +288,6 @@ export const App: React.FC = () => {
     applyPaletteToRoot(activeRootPalette);
     document.documentElement.dataset.theme =
       navTab === "player" && sleepActive ? "dark" : baseDark ? "dark" : "light";
-    window.voiceDesktop
-      ?.setTitleBarColors({
-        backgroundColor: activeRootPalette.surface,
-        symbolColor: activeRootPalette.onSurface,
-      })
-      .catch(() => {});
   }, [activeRootPalette, baseDark, navTab, sleepActive]);
 
   // History helper
@@ -604,16 +600,16 @@ export const App: React.FC = () => {
   );
 
   const handleAddFolder = useCallback(async () => {
-    if (!window.voiceDesktop) {
-      showToast("Folder picker requires the Voice desktop app (Electron)");
+    if (!DesktopBridge.isDesktop()) {
+      showToast("Folder picker requires the native Voice Desktop app");
       return;
     }
-    const folder = await window.voiceDesktop.pickFolder();
+    const folder = await DesktopBridge.pickFolder();
     if (!folder) return;
     setFolders((prev) => (prev.includes(folder) ? prev : [...prev, folder]));
     setScanning(true);
     try {
-      const found = await window.voiceDesktop.scanFolder(folder);
+      const found = await DesktopBridge.scanFolder(folder);
       mergeImportedBooks(found);
     } finally {
       setScanning(false);
@@ -621,13 +617,13 @@ export const App: React.FC = () => {
   }, [mergeImportedBooks, showToast]);
 
   const handleImportFiles = useCallback(async () => {
-    if (!window.voiceDesktop) {
-      showToast("File import requires the Voice desktop app (Electron)");
+    if (!DesktopBridge.isDesktop()) {
+      showToast("File import requires the native Voice Desktop app");
       return;
     }
     setScanning(true);
     try {
-      const found = await window.voiceDesktop.pickAudioFiles();
+      const found = await DesktopBridge.pickAudioFiles();
       if (found.length > 0) mergeImportedBooks(found);
     } finally {
       setScanning(false);
@@ -636,10 +632,10 @@ export const App: React.FC = () => {
 
   const handleRescanFolder = useCallback(
     async (folder: string) => {
-      if (!window.voiceDesktop) return;
+      if (!DesktopBridge.isDesktop()) return;
       setScanning(true);
       try {
-        const found = await window.voiceDesktop.scanFolder(folder);
+        const found = await DesktopBridge.scanFolder(folder);
         mergeImportedBooks(found);
       } finally {
         setScanning(false);
@@ -655,19 +651,21 @@ export const App: React.FC = () => {
 
   const handleAbsConnect = useCallback(
     async (serverUrl: string, username: string, password: string) => {
-      if (!window.voiceDesktop) throw new Error("Audiobookshelf requires the desktop app");
-      const auth = await window.voiceDesktop.absLogin({ serverUrl, username, password });
+      if (!DesktopBridge.isDesktop()) {
+        throw new Error("Audiobookshelf requires the native Voice Desktop app");
+      }
+      const auth = await DesktopBridge.absLogin({ serverUrl, username, password });
       const cfg: AudiobookshelfConfig = { ...auth, lastSyncAt: Date.now() };
       setAudiobookshelf(cfg);
-      const remoteBooks = await window.voiceDesktop.absFetchBooks(auth);
+      const remoteBooks = await DesktopBridge.absFetchBooks(auth);
       mergeImportedBooks(remoteBooks);
     },
     [mergeImportedBooks],
   );
 
   const handleAbsSync = useCallback(async () => {
-    if (!window.voiceDesktop || !audiobookshelf) return;
-    const remoteBooks = await window.voiceDesktop.absFetchBooks({
+    if (!DesktopBridge.isDesktop() || !audiobookshelf) return;
+    const remoteBooks = await DesktopBridge.absFetchBooks({
       serverUrl: audiobookshelf.serverUrl,
       token: audiobookshelf.token,
     });
@@ -675,27 +673,27 @@ export const App: React.FC = () => {
     mergeImportedBooks(remoteBooks);
   }, [audiobookshelf, mergeImportedBooks]);
 
-  // Drag-and-drop audiobooks anywhere on the desktop window
-  const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      e.preventDefault();
-      setDragOver(false);
-      if (!window.voiceDesktop) return;
-      const files = Array.from(e.dataTransfer.files);
-      const paths = files
-        .map((f) => window.voiceDesktop!.getPathForFile(f))
-        .filter(Boolean);
-      if (paths.length === 0) return;
-      setScanning(true);
-      try {
-        const found = await window.voiceDesktop.importDroppedPaths(paths);
-        mergeImportedBooks(found);
-      } finally {
-        setScanning(false);
-      }
-    },
-    [mergeImportedBooks],
-  );
+  // Native Tauri 2 drag-and-drop for folders & audiobook files
+  useEffect(() => {
+    let cleanup = () => {};
+    DesktopBridge.subscribeDragDrop({
+      onEnter: () => setDragOver(true),
+      onLeave: () => setDragOver(false),
+      onDrop: async (paths) => {
+        if (!paths || paths.length === 0) return;
+        setScanning(true);
+        try {
+          const found = await DesktopBridge.importDroppedPaths(paths);
+          mergeImportedBooks(found);
+        } finally {
+          setScanning(false);
+        }
+      },
+    }).then((unlisten) => {
+      cleanup = unlisten;
+    });
+    return () => cleanup();
+  }, [mergeImportedBooks]);
 
   // Desktop Keyboard Shortcuts
   useEffect(() => {
@@ -811,17 +809,11 @@ export const App: React.FC = () => {
   return (
     <div
       className={`voice-shell ${isImmersivePlayer ? "is-immersive" : ""}`}
-      onDragOver={(e) => {
-        e.preventDefault();
-        if (!dragOver) setDragOver(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragOver(false);
-      }}
-      onDrop={handleDrop}
+      onDragOver={(e) => e.preventDefault()}
     >
-      {/* Frameless Window Drag Strip */}
-      <div className="titlebar-drag-strip" />
+      {/* Frameless Native Tauri Window Drag Strip & Controls */}
+      <div className="titlebar-drag-strip" data-tauri-drag-region />
+      <WindowControls />
 
       <div className="voice-body">
         {/* Left Navigation Sidebar (Spotify-style desktop adaptation of Voice!) */}
@@ -946,7 +938,7 @@ export const App: React.FC = () => {
         {/* Center Main Content Area */}
         <main className="voice-main">
           {!isImmersivePlayer && (
-            <div className="top-utility-bar">
+            <div className="top-utility-bar" data-tauri-drag-region>
               {/* Voice Signature Pill Search Bar */}
               <div className="search-pill">
                 <Search size={17} className="search-icon" />

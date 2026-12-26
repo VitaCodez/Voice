@@ -135,7 +135,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = ({
 
       <div className="player-chrome">
         {/* Top bar */}
-        <div className="player-topbar">
+        <div className="player-topbar" data-tauri-drag-region>
           <button
             type="button"
             className="player-circle-btn"

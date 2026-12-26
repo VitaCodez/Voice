@@ -1,28 +1,30 @@
 {
   "name": "voice-desktop",
   "version": "1.0.0",
-  "description": "Voice Audiobook Player for Desktop — powered by Bend 2 with formal proofs and parallel core algorithms",
-  "main": "electron/main.cjs",
+  "description": "Voice Audiobook Player for Desktop — native Tauri 2 + Rust shell powered by Bend 2 with formal proofs and parallel core algorithms",
   "scripts": {
     "bend:prove": "node scripts/run-bend.mjs prove",
     "bend:build": "node scripts/run-bend.mjs build",
     "bend:c": "node scripts/run-bend.mjs emit-c",
+    "test:bend": "node scripts/test-bend.mjs",
     "dev:web": "npm run bend:build && vite",
     "build:web": "npm run bend:prove && npm run bend:build && vite build",
-    "dev": "node scripts/dev-desktop.mjs",
-    "start": "node scripts/start-desktop.mjs",
-    "test:bend": "node scripts/test-bend.mjs"
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:exe": "tauri build --no-bundle",
+    "tauri": "tauri"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "@vitejs/plugin-react": "latest",
-    "electron": "^45.8.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }
