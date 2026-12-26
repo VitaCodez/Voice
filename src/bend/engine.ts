@@ -447,21 +447,3 @@ export function formatTime(ms: number, totalMs?: number): string {
 export function formatLeftLabel(ms: number): string {
   return `${formatTime(ms)} left`;
 }
-
-export const PROVEN_LAWS_SUMMARY = [
-  { name: "clamp_pos_le_duration", desc: "Playback position never exceeds book duration" },
-  { name: "clamp_pos_idempotent", desc: "Position clamping is strictly idempotent" },
-  { name: "rewind_le_pos", desc: "Rewind never advances forward in time" },
-  { name: "rewind_zero_identity", desc: "Zero-ms rewind preserves exact position" },
-  { name: "forward_le_duration", desc: "Fast-forward never overshoots book end" },
-  { name: "auto_rewind_le_pos", desc: "Auto-rewind on resume never jumps forward" },
-  { name: "speed_ge_min / speed_le_max", desc: "Playback speed stays strictly within 0.50×–3.50×" },
-  { name: "skip_amount_ge_min / le_max", desc: "Skip interval stays strictly within 5s–120s" },
-  { name: "gain_db_le_max", desc: "Volume boost gain never exceeds +18 dB" },
-  { name: "progress_le_1000", desc: "Book progress permille never exceeds 100.0%" },
-  { name: "zero_pos_not_started / end_pos_finished", desc: "Library category transitions are sound" },
-  { name: "sleep_tick_monotone / zero / off", desc: "Sleep timer countdown never increases or resurrects" },
-  { name: "sleep_fade_le_1000", desc: "Final 30s sleep fade never amplifies above 100%" },
-  { name: "bookmark_pos_le_duration / add_len", desc: "Bookmarks stay in-bounds and increment count by 1" },
-  { name: "par_tree_sum_eq_seq", desc: "Parallel fork-join tree reduction equals sequential fold" },
-];

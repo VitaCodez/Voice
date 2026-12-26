@@ -36,7 +36,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       <header className="settings-header">
         <h1 className="book-serif settings-title">Listening</h1>
         <p className="settings-subtitle">
-          Aggregated in parallel by Bend's balanced binary <code>BookStatTree</code>
+          Your listening time and library progress
         </p>
       </header>
 

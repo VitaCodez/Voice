@@ -13,7 +13,6 @@ import {
   PanelRight,
   Search,
   Settings,
-  ShieldCheck,
   Sun,
   Upload,
   X,
@@ -822,7 +821,6 @@ export const App: React.FC = () => {
             <img src="./logo.svg" alt="Voice" className="brand-logo" />
             <div>
               <div className="book-serif brand-name">Voice</div>
-              <div className="brand-tag">Desktop · Bend 2</div>
             </div>
           </div>
 
@@ -922,15 +920,6 @@ export const App: React.FC = () => {
             <button type="button" className="sidebar-add-btn" onClick={handleAddFolder}>
               <FolderPlus size={16} />
               <span>Add audiobook folder</span>
-            </button>
-            <button
-              type="button"
-              className="bend-badge-btn"
-              onClick={() => setNavTab("settings")}
-              title="21 formal laws proven in PROOF.bend"
-            >
-              <ShieldCheck size={14} />
-              <span>Bend 2 · 21 proofs verified</span>
             </button>
           </div>
         </aside>

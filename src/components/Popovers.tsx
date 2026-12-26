@@ -160,7 +160,7 @@ export const SleepTimerModal: React.FC<{
       <label className="modal-switch-row">
         <div>
           <strong>Gentle fade-out</strong>
-          <span>Softly lowers volume over the final 30 seconds (Bend proven curve)</span>
+          <span>Softly lowers volume over the final 30 seconds</span>
         </div>
         <input type="checkbox" checked={fadeOut} onChange={onToggleFade} className="m3-switch" />
       </label>
@@ -178,7 +178,7 @@ export const SpeedModal: React.FC<{
   return (
     <ModalBackdrop
       title="Playback speed"
-      subtitle="Clamped by Bend law to 0.50× – 3.50×"
+      subtitle="Adjust narration speed from 0.5× to 3.5×"
       onClose={onClose}
     >
       <div className="big-metric">
@@ -235,7 +235,7 @@ export const AudioOptionsModal: React.FC<{
 }) => (
   <ModalBackdrop
     title="Audio & Volume Boost"
-    subtitle="Real-time Web Audio gain & Bend parallel silence analyzer"
+    subtitle="Boost quiet recordings or trim silent pauses"
     onClose={onClose}
   >
     <div className="audio-opt-block">
@@ -283,7 +283,7 @@ export const AudioOptionsModal: React.FC<{
         <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <Scissors size={15} /> Skip silence
         </strong>
-        <span>Speeds smoothly through long pauses using Bend's parallel PCM energy tree</span>
+        <span>Speeds smoothly through silent pauses</span>
       </div>
       <input
         type="checkbox"

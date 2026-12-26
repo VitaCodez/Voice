@@ -86,7 +86,7 @@ export const FoldersSourcesView: React.FC<FoldersSourcesViewProps> = ({
                 Local folders
               </h2>
               <p className="listening-block-sub" style={{ margin: 0 }}>
-                Supports M4B, MP3, M4A, OGG, Opus, FLAC &amp; WAV via ffprobe/ffmpeg
+                Supports M4B, MP3, M4A, OGG, Opus, FLAC, and WAV
               </p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>

@@ -2,7 +2,6 @@ import React from "react";
 import {
   Check,
   Contrast,
-  Cpu,
   Keyboard,
   Minus,
   Moon,
@@ -11,9 +10,8 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
-  ShieldCheck,
 } from "lucide-react";
-import { PROVEN_LAWS_SUMMARY, VoiceEngine } from "../bend/engine";
+import { VoiceEngine } from "../bend/engine";
 import {
   PATH_COOKIE_12,
   PATH_COOKIE_9,
@@ -218,7 +216,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </ShapedIcon>
             <div className="island-switch-text">
               <strong>Cover colors</strong>
-              <span>Extract dynamic colors from each book cover using Bend's parallel ColorTree.</span>
+              <span>Take colors from each book&apos;s cover.</span>
             </div>
             <input
               type="checkbox"
@@ -237,7 +235,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="listening-block">
               <div className="listening-block-title">Skip amount</div>
               <div className="listening-block-sub">
-                How far rewind and fast forward jump (Bend proven bounds: 5s – 120s)
+                How far rewind and fast forward jump
               </div>
 
               <div className="skip-stepper-visual">
@@ -349,46 +347,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </section>
         </div>
       </div>
-
-      {/* Bend 2 Formal Verification & Parallel Engine Status Island */}
-      <section className="settings-island bend-proofs-island">
-        <div className="bend-proofs-head">
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <ShapedIcon
-              shapePath={PATH_COOKIE_12}
-              size={44}
-              containerColor="var(--m3-primary)"
-              contentColor="var(--m3-on-primary)"
-            >
-              <ShieldCheck size={20} />
-            </ShapedIcon>
-            <div>
-              <h2 className="book-serif island-title" style={{ margin: 0 }}>
-                Bend 2 Engine &amp; Formal Laws
-              </h2>
-              <p className="listening-block-sub" style={{ margin: 0 }}>
-                21 mathematical laws declared in <code>LAWS.bend</code> and constructively proven in{" "}
-                <code>PROOF.bend</code> · Parallel divide-and-conquer cover color, PCM silence, sort &amp; geometry engine
-              </p>
-            </div>
-          </div>
-          <span className="proof-verified-pill">
-            <Cpu size={14} /> ALL PROOFS CHECK
-          </span>
-        </div>
-
-        <div className="laws-grid">
-          {PROVEN_LAWS_SUMMARY.map((law) => (
-            <div key={law.name} className="law-chip">
-              <Check size={14} className="law-check" />
-              <div>
-                <code>{law.name}</code>
-                <span>{law.desc}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
     </div>
   );
 };
