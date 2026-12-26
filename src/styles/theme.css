@@ -1106,7 +1106,8 @@ code {
   opacity: 1;
 }
 
-.hidden-pill {
+.hidden-pill,
+.cloud-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1114,7 +1115,12 @@ code {
   border-radius: 99px;
   background: var(--m3-surface-container-highest);
   font-size: 12px;
+  font-weight: 600;
   color: var(--m3-on-surface-variant);
+}
+.cloud-pill {
+  background: color-mix(in srgb, var(--m3-primary-container) 70%, transparent);
+  color: var(--m3-on-primary-container);
 }
 
 /* Grid Books */
@@ -2252,11 +2258,138 @@ code {
    Folders & Audiobookshelf View (Screenshot 8!)
    ============================================================================ */
 
+.sources-top-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
 .sources-grid {
   display: grid;
-  grid-template-columns: 1.05fr 1fr;
+  grid-template-columns: 1fr 1.08fr;
   gap: 20px;
   align-items: start;
+}
+
+.sources-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.gdrive-hero-card {
+  min-height: 520px;
+}
+
+.setup-help-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--m3-primary);
+  padding: 4px 2px;
+  align-self: flex-start;
+}
+.setup-help-toggle:hover {
+  text-decoration: underline;
+}
+
+.setup-help-box {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--m3-surface) 88%, transparent);
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--m3-on-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.setup-help-box ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.compact-btn {
+  padding: 7px 12px;
+  font-size: 12.5px;
+  align-self: flex-start;
+}
+
+.drive-connected-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.drive-browser {
+  margin-top: 14px;
+  border-radius: 14px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-outline-variant);
+  overflow: hidden;
+}
+
+.drive-browser-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--m3-outline-variant) 50%, transparent);
+}
+
+.drive-crumb {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drive-folder-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 3px;
+}
+
+.drive-folder-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+.drive-folder-item span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drive-folder-item:hover {
+  background: var(--m3-surface-container-high);
+}
+
+.drive-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--m3-on-surface-variant);
 }
 
 .sources-card-head {

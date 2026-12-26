@@ -5,6 +5,7 @@ import ./bend/playback.bend as Playback
 import ./bend/sleeptimer.bend as Sleep
 import ./bend/bookmarks.bend as Bookmarks
 import ./bend/parallel.bend as Par
+import ./bend/sync.bend as Sync
 
 # ============================================================================
 # Voice Desktop — Constructive Proofs of LAWS.bend (PROOF.bend)
@@ -240,3 +241,88 @@ def Laws.par_tree_sum_eq_seq(t):
         Par.list_sum(List.append(&2, Nat, Par.tree_to_list(l), Par.tree_to_list(r))),
         Nat.add(Par.list_sum(Par.tree_to_list(l)), Par.list_sum(Par.tree_to_list(r))),
         list_sum_append(Par.tree_to_list(l), Par.tree_to_list(r)))
+
+# --- 7. Cross-Device Sync Safety & Monotonicity Proofs ---
+
+def nat_gt_irrefl(+a: Nat) -> {Nat.is_gt(a, a) == False{} : Bool}:
+  match a:
+    case 0n:
+      {==}
+    case 1n+p:
+      nat_gt_irrefl(p)
+
+def nat_gt_imp_ge(+a: Nat, +b: Nat, h: {Nat.is_gt(a, b) == True{} : Bool}) ->
+  {Nat.is_ge(a, b) == True{} : Bool}:
+  match a b:
+    case 0n 0n:
+      {==}
+    case 0n 1n+bp:
+      h
+    case 1n+ap 0n:
+      {==}
+    case 1n+ap 1n+bp:
+      nat_gt_imp_ge(ap, bp, h)
+
+def nat_not_gt_imp_ge_flip(+a: Nat, +b: Nat, h: {Nat.is_gt(b, a) == False{} : Bool}) ->
+  {Nat.is_ge(a, b) == True{} : Bool}:
+  match a b:
+    case 0n 0n:
+      {==}
+    case 0n 1n+bp:
+      absurd_ft({Nat.is_ge(0n, 1n+bp) == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
+    case 1n+ap 0n:
+      {==}
+    case 1n+ap 1n+bp:
+      nat_not_gt_imp_ge_flip(ap, bp, h)
+
+def nat_ge_succ_self(+a: Nat) -> {Nat.is_ge(1n+a, a) == True{} : Bool}:
+  match a:
+    case 0n:
+      {==}
+    case 1n+p:
+      nat_ge_succ_self(p)
+
+def merge_idem_go(+a: Sync.SyncPlace, h: {Nat.is_gt(Sync.place_time(a), Sync.place_time(a)) == False{} : Bool}) ->
+  {Sync.merge_place.pick(Nat.is_gt(Sync.place_time(a), Sync.place_time(a)), a, a) == a : Sync.SyncPlace}:
+  %Equal.sym(Bool, Nat.is_gt(Sync.place_time(a), Sync.place_time(a)), False{}, h) : {Sync.merge_place.pick(_, a, a) == a : Sync.SyncPlace}
+  {==}
+
+def Laws.sync_merge_idempotent(a):
+  merge_idem_go(a, nat_gt_irrefl(Sync.place_time(a)))
+
+def merge_ge_l.go(c: Bool, +a: Sync.SyncPlace, +b: Sync.SyncPlace,
+  eq: {Nat.is_gt(Sync.place_time(b), Sync.place_time(a)) == c : Bool}) ->
+  {Nat.is_ge(Sync.place_time(Sync.merge_place.pick(c, a, b)), Sync.place_time(a)) == True{} : Bool}:
+  match c:
+    case True{}:
+      nat_gt_imp_ge(Sync.place_time(b), Sync.place_time(a), eq)
+    case False{}:
+      Nat.ge_refl(Sync.place_time(a))
+
+def Laws.sync_merge_ge_left_time(a, b):
+  merge_ge_l.go(Nat.is_gt(Sync.place_time(b), Sync.place_time(a)), a, b, {==})
+
+def merge_ge_r.go(c: Bool, +a: Sync.SyncPlace, +b: Sync.SyncPlace,
+  eq: {Nat.is_gt(Sync.place_time(b), Sync.place_time(a)) == c : Bool}) ->
+  {Nat.is_ge(Sync.place_time(Sync.merge_place.pick(c, a, b)), Sync.place_time(b)) == True{} : Bool}:
+  match c:
+    case True{}:
+      Nat.ge_refl(Sync.place_time(b))
+    case False{}:
+      nat_not_gt_imp_ge_flip(Sync.place_time(a), Sync.place_time(b), eq)
+
+def Laws.sync_merge_ge_right_time(a, b):
+  merge_ge_r.go(Nat.is_gt(Sync.place_time(b), Sync.place_time(a)), a, b, {==})
+
+def Laws.sync_clamp_place_bounded(p, dur):
+  match p:
+    case Sync.SyncPlace{_, +pos, _}:
+      nat_min_le_r(pos, dur)
+
+def tombstone_wins.go(+m: Nat, rn: Bool, h: {Nat.is_ge(1n+m, m) == True{} : Bool}) ->
+  {Sync.resolve_bookmark.go(Bool.and(True{}, Nat.is_ge(1n+m, m)), rn) == Sync.Tombstoned{} : Sync.SyncBookmarkDecision}:
+  %Equal.sym(Bool, Nat.is_ge(1n+m, m), True{}, h) : {Sync.resolve_bookmark.go(Bool.and(True{}, _), rn) == Sync.Tombstoned{} : Sync.SyncBookmarkDecision}
+  {==}
+
+def Laws.sync_tombstone_wins_when_newer(lt, rt):
+  tombstone_wins.go(Nat.max(lt, rt), Nat.is_gt(rt, lt), nat_ge_succ_self(Nat.max(lt, rt)))

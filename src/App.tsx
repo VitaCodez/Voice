@@ -26,6 +26,7 @@ import {
 import { WindowControls } from "./components/WindowControls";
 import { createInitialDemoState, DEFAULT_SETTINGS } from "./data/demoLibrary";
 import { DesktopBridge } from "./desktop/bridge";
+import { buildOwnSyncFile, mergeRemoteSyncFiles } from "./sync/manager";
 import {
   AudioOptionsModal,
   EditBookModal,
@@ -46,6 +47,7 @@ import type {
   Book,
   Bookmark,
   BookmarkKind,
+  GoogleDriveAuth,
   GroupMode,
   HistoryEvent,
   HistoryEventKind,
@@ -101,6 +103,7 @@ export const App: React.FC = () => {
   const initial = useMemo(() => createInitialDemoState(), []);
   const [books, setBooks] = useState<Book[]>(initial.books);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>(initial.bookmarks);
+  const [deletedBookmarks, setDeletedBookmarks] = useState<Record<string, number>>({});
   const [history, setHistory] = useState<HistoryEvent[]>(initial.history);
   const [folders, setFolders] = useState<string[]>(initial.folders);
   const [activeBookId, setActiveBookId] = useState<string | null>(initial.activeBookId);
@@ -109,6 +112,10 @@ export const App: React.FC = () => {
   const [audiobookshelf, setAudiobookshelf] = useState<AudiobookshelfConfig | null>(
     initial.audiobookshelf,
   );
+  const [gdriveAuth, setGdriveAuth] = useState<GoogleDriveAuth | null>(null);
+  const [deviceId, setDeviceId] = useState<string>("desktop");
+  const [syncing, setSyncing] = useState(false);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
   const [navTab, setNavTab] = useState<NavTab>("library");
@@ -140,6 +147,16 @@ export const App: React.FC = () => {
   sleepTimerRef.current = sleepTimer;
   const booksRef = useRef<Book[]>(books);
   booksRef.current = books;
+  const bookmarksRef = useRef<Bookmark[]>(bookmarks);
+  bookmarksRef.current = bookmarks;
+  const deletedBookmarksRef = useRef<Record<string, number>>(deletedBookmarks);
+  deletedBookmarksRef.current = deletedBookmarks;
+  const foldersRef = useRef<string[]>(folders);
+  foldersRef.current = folders;
+  const gdriveAuthRef = useRef<GoogleDriveAuth | null>(gdriveAuth);
+  gdriveAuthRef.current = gdriveAuth;
+  const deviceIdRef = useRef<string>(deviceId);
+  deviceIdRef.current = deviceId;
   const activeBookIdRef = useRef<string | null>(activeBookId);
   activeBookIdRef.current = activeBookId;
   const settingsRef = useRef<VoiceSettings>(settings);
@@ -157,7 +174,16 @@ export const App: React.FC = () => {
       try {
         let saved: PersistedVoiceState | null = null;
         if (DesktopBridge.isDesktop()) {
-          saved = await DesktopBridge.loadState();
+          const [loadedState, devId, gdStatus] = await Promise.all([
+            DesktopBridge.loadState(),
+            DesktopBridge.getDeviceId().catch(() => "desktop"),
+            DesktopBridge.gdriveGetStatus().catch(() => null),
+          ]);
+          saved = loadedState;
+          if (!cancelled) {
+            setDeviceId(devId);
+            setGdriveAuth(gdStatus);
+          }
         } else {
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) saved = JSON.parse(raw);
@@ -165,6 +191,7 @@ export const App: React.FC = () => {
         if (!cancelled && saved && Array.isArray(saved.books) && saved.books.length > 0) {
           setBooks(saved.books);
           setBookmarks(Array.isArray(saved.bookmarks) ? saved.bookmarks : []);
+          setDeletedBookmarks(saved.deletedBookmarks ?? {});
           setHistory(Array.isArray(saved.history) ? saved.history : []);
           setFolders(Array.isArray(saved.folders) ? saved.folders : []);
           setActiveBookId(saved.activeBookId ?? saved.books[0]?.id ?? null);
@@ -189,6 +216,7 @@ export const App: React.FC = () => {
       const payload: PersistedVoiceState = {
         books,
         bookmarks,
+        deletedBookmarks,
         history,
         folders,
         activeBookId,
@@ -205,7 +233,7 @@ export const App: React.FC = () => {
       }
     }, 600);
     return () => clearTimeout(t);
-  }, [hydrated, books, bookmarks, history, folders, activeBookId, settings, weeklyMinutes, audiobookshelf]);
+  }, [hydrated, books, bookmarks, deletedBookmarks, history, folders, activeBookId, settings, weeklyMinutes, audiobookshelf]);
 
   const activeBook = useMemo(
     () => books.find((b) => b.id === activeBookId) ?? books[0] ?? null,
@@ -401,6 +429,122 @@ export const App: React.FC = () => {
     return () => clearTimeout(t);
   }, [jumpBack]);
 
+  // --- Cross-Device `.voice/sync-<device>.json` Sync (Local Folders & Google Drive) ---
+
+  const syncAllSources = useCallback(
+    async (silent = false) => {
+      if (!DesktopBridge.isDesktop()) return;
+      const ownFilename = `sync-${deviceIdRef.current}.json`;
+      let curBooks = booksRef.current;
+      let curBookmarks = bookmarksRef.current;
+      let curDeleted = deletedBookmarksRef.current;
+      let totalBookUpdates = 0;
+      let totalBmUpdates = 0;
+
+      setSyncing(true);
+      try {
+        // 1. Sync every local folder (Google Drive for Desktop / OneDrive / Syncthing / Voice Android)
+        if (settingsRef.current.folderSyncEnabled) {
+          for (const folder of foldersRef.current) {
+            try {
+              const allFiles = await DesktopBridge.folderSyncRead(folder);
+              const matcher = (b: Book) => b.folderPath === folder;
+              const merged = mergeRemoteSyncFiles(
+                curBooks,
+                curBookmarks,
+                curDeleted,
+                allFiles,
+                ownFilename,
+                matcher,
+              );
+              curBooks = merged.books;
+              curBookmarks = merged.bookmarks;
+              curDeleted = merged.deletedBookmarks;
+              totalBookUpdates += merged.updatedBooksCount;
+              totalBmUpdates += merged.updatedBookmarksCount;
+
+              const ownOut = buildOwnSyncFile(
+                curBooks,
+                curBookmarks,
+                curDeleted,
+                allFiles[ownFilename],
+                matcher,
+              );
+              if (Object.keys(ownOut.books).length > 0) {
+                await DesktopBridge.folderSyncWrite(folder, ownOut);
+              }
+            } catch {}
+          }
+        }
+
+        // 2. Sync connected Google Drive folder directly via Drive API
+        const gd = gdriveAuthRef.current;
+        if (gd?.folderId) {
+          const driveKey = `gdrive:${gd.folderId}`;
+          const matcher = (b: Book) => b.folderPath === driveKey;
+          const allFiles = await DesktopBridge.gdriveSyncRead(gd.folderId);
+          const merged = mergeRemoteSyncFiles(
+            curBooks,
+            curBookmarks,
+            curDeleted,
+            allFiles,
+            ownFilename,
+            matcher,
+          );
+          curBooks = merged.books;
+          curBookmarks = merged.bookmarks;
+          curDeleted = merged.deletedBookmarks;
+          totalBookUpdates += merged.updatedBooksCount;
+          totalBmUpdates += merged.updatedBookmarksCount;
+
+          const ownOut = buildOwnSyncFile(
+            curBooks,
+            curBookmarks,
+            curDeleted,
+            allFiles[ownFilename],
+            matcher,
+          );
+          if (Object.keys(ownOut.books).length > 0) {
+            await DesktopBridge.gdriveSyncWrite(gd.folderId, ownOut);
+          }
+        }
+
+        if (totalBookUpdates > 0 || totalBmUpdates > 0) {
+          setBooks(curBooks);
+          setBookmarks(curBookmarks);
+          setDeletedBookmarks(curDeleted);
+        }
+        setLastSyncAt(Date.now());
+        if (!silent) {
+          if (totalBookUpdates > 0 || totalBmUpdates > 0) {
+            showToast(
+              `Synced ${totalBookUpdates} book${totalBookUpdates === 1 ? "" : "s"} & ${totalBmUpdates} bookmark${totalBmUpdates === 1 ? "" : "s"}`,
+            );
+          } else {
+            showToast("Progress and bookmarks are up to date");
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : "Sync failed");
+        }
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [showToast],
+  );
+
+  // Sync automatically once on startup after hydration
+  const didStartupSyncRef = useRef(false);
+  useEffect(() => {
+    if (!hydrated || didStartupSyncRef.current) return;
+    didStartupSyncRef.current = true;
+    if (folders.length > 0 || gdriveAuth?.folderId) {
+      syncAllSources(true);
+    }
+  }, [hydrated, folders.length, gdriveAuth?.folderId, syncAllSources]);
+
   // --- Playback Actions (all position math routed through Bend 2!) ---
 
   const togglePlayForBook = useCallback(
@@ -411,6 +555,7 @@ export const App: React.FC = () => {
         lastPausedAtRef.current = Date.now();
         engine.pause();
         pushHistory(targetBook, "paused", "Paused · Desktop", targetBook.positionMs);
+        setTimeout(() => syncAllSources(true), 400);
         return;
       }
 
@@ -550,19 +695,32 @@ export const App: React.FC = () => {
         activeBook.durationMs,
         kind,
       );
+      const now = Date.now();
+      const bmId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `bm-${now}-${Math.random().toString(36).slice(2, 6)}`;
       const bm: Bookmark = {
-        id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: bmId,
         bookId: activeBook.id,
         positionMs: safePos,
         title,
         kind,
-        createdAt: Date.now(),
+        createdAt: now,
+        changedAt: now,
       };
       setBookmarks((prev) => [...prev, bm]);
+      setDeletedBookmarks((prev) => {
+        if (!(bmId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[bmId];
+        return copy;
+      });
       pushHistory(activeBook, "bookmark", `Saved bookmark · ${title}`, safePos);
       showToast(`Saved “${title}”`);
+      setTimeout(() => syncAllSources(true), 400);
     },
-    [activeBook, pushHistory, showToast],
+    [activeBook, pushHistory, showToast, syncAllSources],
   );
 
   // --- Folder / File / Audiobookshelf Importers ---
@@ -610,10 +768,11 @@ export const App: React.FC = () => {
     try {
       const found = await DesktopBridge.scanFolder(folder);
       mergeImportedBooks(found);
+      setTimeout(() => syncAllSources(true), 500);
     } finally {
       setScanning(false);
     }
-  }, [mergeImportedBooks, showToast]);
+  }, [mergeImportedBooks, showToast, syncAllSources]);
 
   const handleImportFiles = useCallback(async () => {
     if (!DesktopBridge.isDesktop()) {
@@ -636,17 +795,95 @@ export const App: React.FC = () => {
       try {
         const found = await DesktopBridge.scanFolder(folder);
         mergeImportedBooks(found);
+        setTimeout(() => syncAllSources(true), 500);
       } finally {
         setScanning(false);
       }
     },
-    [mergeImportedBooks],
+    [mergeImportedBooks, syncAllSources],
   );
 
   const handleRemoveFolder = useCallback((folder: string) => {
     setFolders((prev) => prev.filter((f) => f !== folder));
     setBooks((prev) => prev.filter((b) => b.folderPath !== folder));
   }, []);
+
+  // --- Google Drive Cloud Handlers ---
+
+  const handleGDriveConnect = useCallback(
+    async (clientId: string, clientSecret: string) => {
+      const auth = await DesktopBridge.gdriveConnect({ clientId, clientSecret });
+      setGdriveAuth(auth);
+      showToast(`Connected Google Drive (${auth.email})`);
+    },
+    [showToast],
+  );
+
+  const handleGDriveSelectFolder = useCallback(
+    async (folderId: string, folderName: string) => {
+      setScanning(true);
+      try {
+        const found = await DesktopBridge.gdriveScanFolder(folderId, folderName);
+        setGdriveAuth((prev) => (prev ? { ...prev, folderId, folderName } : prev));
+        // Replace previous Google Drive books while preserving positions by book id
+        setBooks((prev) => {
+          const nonDrive = prev.filter((b) => b.source !== "gdrive");
+          const prevById = new Map(prev.map((b) => [b.id, b]));
+          const merged = found.map((item) => {
+            const old = prevById.get(item.id);
+            return old
+              ? {
+                  ...item,
+                  positionMs: old.positionMs,
+                  lastPlayedAt: old.lastPlayedAt,
+                  playbackSpeed: old.playbackSpeed,
+                  skipSilence: old.skipSilence,
+                  gainDb: old.gainDb,
+                  hidden: old.hidden,
+                }
+              : item;
+          });
+          return [...nonDrive, ...merged];
+        });
+        showToast(
+          `Loaded ${found.length} ${found.length === 1 ? "book" : "books"} from Google Drive`,
+        );
+        setTimeout(() => syncAllSources(true), 600);
+      } finally {
+        setScanning(false);
+      }
+    },
+    [showToast, syncAllSources],
+  );
+
+  const handleGDriveSync = useCallback(async () => {
+    const gd = gdriveAuthRef.current;
+    if (!gd?.folderId) return;
+    await handleGDriveSelectFolder(gd.folderId, gd.folderName || "Google Drive");
+    await syncAllSources(false);
+  }, [handleGDriveSelectFolder, syncAllSources]);
+
+  const handleGDriveDisconnect = useCallback(async () => {
+    await DesktopBridge.gdriveDisconnect();
+    setGdriveAuth(null);
+    setBooks((prev) => prev.filter((b) => b.source !== "gdrive"));
+    showToast("Disconnected from Google Drive");
+  }, [showToast]);
+
+  const handleDownloadDriveBook = useCallback(
+    async (book: Book) => {
+      const ids = book.chapters
+        .map((c) => c.remoteFileId)
+        .filter((x): x is string => Boolean(x));
+      if (ids.length === 0) return;
+      await DesktopBridge.gdriveDownloadBook(ids);
+      setBooks((prev) =>
+        prev.map((b) => (b.id === book.id ? { ...b, downloaded: true } : b)),
+      );
+      showToast(`Downloaded “${book.title}” for offline listening`);
+    },
+    [showToast],
+  );
 
   const handleAbsConnect = useCallback(
     async (serverUrl: string, username: string, password: string) => {
@@ -857,7 +1094,7 @@ export const App: React.FC = () => {
               onClick={() => setNavTab("sources")}
             >
               <FolderOpen size={19} />
-              <span>Folders &amp; Server</span>
+              <span>Folders &amp; Cloud</span>
             </button>
             <button
               type="button"
@@ -1107,17 +1344,23 @@ export const App: React.FC = () => {
                   setNavTab("player");
                 }}
                 onOpenSaveBookmark={() => setShowSaveBmModal(true)}
-                onDeleteBookmark={(id) =>
-                  setBookmarks((prev) => prev.filter((b) => b.id !== id))
-                }
+                onDeleteBookmark={(id) => {
+                  setBookmarks((prev) => prev.filter((b) => b.id !== id));
+                  setDeletedBookmarks((prev) => ({ ...prev, [id]: Date.now() }));
+                  setTimeout(() => syncAllSources(true), 400);
+                }}
               />
             )}
 
             {navTab === "sources" && (
               <FoldersSourcesView
                 folders={folders}
+                folderSyncEnabled={settings.folderSyncEnabled}
+                gdriveAuth={gdriveAuth}
                 audiobookshelf={audiobookshelf}
                 scanning={scanning}
+                syncing={syncing}
+                lastSyncAt={lastSyncAt}
                 palette={appPalette}
                 dark={baseDark}
                 pureBlack={settings.pureBlack}
@@ -1125,6 +1368,14 @@ export const App: React.FC = () => {
                 onImportFiles={handleImportFiles}
                 onRescanFolder={handleRescanFolder}
                 onRemoveFolder={handleRemoveFolder}
+                onToggleFolderSync={() =>
+                  setSettings((s) => ({ ...s, folderSyncEnabled: !s.folderSyncEnabled }))
+                }
+                onSyncAllNow={() => syncAllSources(false)}
+                onGDriveConnect={handleGDriveConnect}
+                onGDriveSelectFolder={handleGDriveSelectFolder}
+                onGDriveSync={handleGDriveSync}
+                onGDriveDisconnect={handleGDriveDisconnect}
                 onAbsConnect={handleAbsConnect}
                 onAbsSync={handleAbsSync}
                 onAbsDisconnect={() => {
@@ -1287,6 +1538,11 @@ export const App: React.FC = () => {
             );
             showToast("Updated book details");
           }}
+          onDownloadOffline={
+            editingBook.source === "gdrive"
+              ? () => handleDownloadDriveBook(editingBook)
+              : undefined
+          }
           onDelete={() => {
             setBooks((prev) => prev.filter((b) => b.id !== editingBook.id));
             if (activeBookId === editingBook.id) {

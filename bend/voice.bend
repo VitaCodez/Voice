@@ -4,6 +4,7 @@ import ./playback.bend as Playback
 import ./sleeptimer.bend as Sleep
 import ./bookmarks.bend as Bookmarks
 import ./parallel.bend as Par
+import ./sync.bend as Sync
 
 # Voice Desktop — Unified Bend 2 Engine API
 # Compiled via:
@@ -110,3 +111,17 @@ def par_gen_stars(depth: Nat) -> List<&2, T.Star>:
 
 def par_gen_wave(+depth: Nat, phase_pm: U32, amp_pm: U32, wavelength_px: U32, width_px: U32) -> List<&2, T.WaveSample>:
   Par.gen_wave_par(depth, 0, U32.shln(1, depth), phase_pm, amp_pm, wavelength_px, width_px)
+
+# --- Cross-Device Sync Engine ---
+
+def sync_clamp_place(p: Sync.SyncPlace, dur: Nat) -> Sync.SyncPlace:
+  Sync.clamp_place(p, dur)
+
+def sync_merge_place(a: Sync.SyncPlace, b: Sync.SyncPlace) -> Sync.SyncPlace:
+  Sync.merge_place(a, b)
+
+def par_sync_merge_places(tree: Sync.SyncPlaceTree) -> Sync.SyncPlace:
+  Sync.par_merge_places(tree)
+
+def sync_resolve_bookmark(local_ts: Nat, remote_ts: Nat, deleted_ts: Nat) -> Sync.SyncBookmarkDecision:
+  Sync.resolve_bookmark(local_ts, remote_ts, deleted_ts)

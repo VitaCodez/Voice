@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   groupMode: "Books",
   showHiddenBooks: false,
   masterVolume: 0.85,
+  folderSyncEnabled: true,
 };
 
 export function createInitialDemoState(): PersistedVoiceState {

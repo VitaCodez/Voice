@@ -1,12 +1,20 @@
+mod gdrive;
+mod sync;
+
+use gdrive::{DriveFolderItem, GoogleDriveAuth};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+use sync::{
+    compute_sync_key, load_or_create_device_id, read_local_sync_files, write_local_sync_file,
+    SyncFile,
+};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -18,10 +26,10 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const AUDIO_EXTS: &[&str] = &[
+pub const AUDIO_EXTS: &[&str] = &[
     "mp3", "m4b", "m4a", "ogg", "opus", "flac", "wav", "aac", "webm",
 ];
-const COVER_NAMES: &[&str] = &[
+pub const COVER_NAMES: &[&str] = &[
     "cover.jpg",
     "cover.jpeg",
     "cover.png",
@@ -45,12 +53,18 @@ pub struct Chapter {
     pub duration_ms: u64,
     pub file_url: String,
     pub file_offset_ms: u64,
+    #[serde(default)]
+    pub file_index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_file_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Book {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_key: Option<String>,
     pub title: String,
     pub author: Option<String>,
     pub series: Option<String>,
@@ -67,6 +81,8 @@ pub struct Book {
     pub added_at: u64,
     pub last_played_at: u64,
     pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub downloaded: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,18 +108,26 @@ pub struct AbsFetchReq {
     pub token: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GDriveConnectReq {
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+}
+
 // ============================================================================
-// Helpers
+// Shared Helpers
 // ============================================================================
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
-fn fnv1a_hex(input: &str) -> String {
+pub fn fnv1a_hex(input: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in input.as_bytes() {
         hash ^= *b as u64;
@@ -112,7 +136,7 @@ fn fnv1a_hex(input: &str) -> String {
     format!("{:016x}", hash)
 }
 
-fn encode_media_url(path: &Path) -> String {
+pub fn encode_media_url(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let encoded = utf8_percent_encode(&raw, NON_ALPHANUMERIC).to_string();
     #[cfg(target_os = "windows")]
@@ -136,14 +160,22 @@ fn decode_media_path(uri_path: &str) -> Option<PathBuf> {
     }
 }
 
-fn is_audio_file(path: &Path) -> bool {
-    path.extension()
+pub fn is_audio_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
         .and_then(|e| e.to_str())
         .map(|e| AUDIO_EXTS.contains(&e.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
 }
 
-fn clean_stem(path: &Path) -> String {
+fn is_audio_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(is_audio_name)
+        .unwrap_or(false)
+}
+
+pub fn clean_stem(path: &Path) -> String {
     path.file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Untitled")
@@ -152,7 +184,7 @@ fn clean_stem(path: &Path) -> String {
         .to_string()
 }
 
-fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let mut ai = a.chars().peekable();
     let mut bi = b.chars().peekable();
     while ai.peek().is_some() && bi.peek().is_some() {
@@ -197,7 +229,7 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     ai.count().cmp(&bi.count())
 }
 
-fn run_hidden(bin: &str, args: &[&str]) -> Option<std::process::Output> {
+pub fn run_hidden(bin: &str, args: &[&str]) -> Option<std::process::Output> {
     let mut cmd = Command::new(bin);
     cmd.args(args);
     #[cfg(target_os = "windows")]
@@ -225,7 +257,7 @@ fn probe_audio(file: &Path) -> Option<Value> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
-fn tag_get(tags: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
+pub fn tag_get(tags: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
     for want in keys {
         for (k, v) in tags {
             if k.eq_ignore_ascii_case(want) {
@@ -293,14 +325,12 @@ fn find_folder_cover(dir: &Path) -> Option<PathBuf> {
             return Some(hit.clone());
         }
     }
-    entries
-        .into_iter()
-        .find(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .map(|e| matches!(e.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png" | "webp"))
-                .unwrap_or(false)
-        })
+    entries.into_iter().find(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png" | "webp"))
+            .unwrap_or(false)
+    })
 }
 
 fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) -> Book {
@@ -327,6 +357,10 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
     let series = tag_get(tags, &["series", "grouping"]);
     let id = format!("local-{}", fnv1a_hex(&file.to_string_lossy()));
     let media_url = encode_media_url(file);
+
+    let file_name = file.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    let file_size = fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+    let sync_key = compute_sync_key(&[(file_name, file_size)]);
 
     let mut chapters = Vec::new();
     if let Some(arr) = probe
@@ -358,6 +392,8 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
                 duration_ms: end_ms.saturating_sub(start_ms).max(500),
                 file_url: media_url.clone(),
                 file_offset_ms: start_ms,
+                file_index: 0,
+                remote_file_id: None,
             });
         }
     }
@@ -370,6 +406,8 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
             duration_ms,
             file_url: media_url,
             file_offset_ms: 0,
+            file_index: 0,
+            remote_file_id: None,
         });
     }
 
@@ -378,6 +416,7 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
 
     Book {
         id,
+        sync_key,
         title,
         author,
         series,
@@ -394,6 +433,7 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
         added_at: now_ms(),
         last_played_at: 0,
         hidden: false,
+        downloaded: Some(true),
     }
 }
 
@@ -412,16 +452,12 @@ fn build_multi_file_book(
 
     let id = format!("local-{}", fnv1a_hex(&dir.to_string_lossy()));
 
-    // Probe chapters in parallel across CPU cores!
     let probed: Vec<Option<Value>> = std::thread::scope(|s| {
         let handles: Vec<_> = sorted
             .iter()
             .map(|f| s.spawn(move || probe_audio(f)))
             .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().ok().flatten())
-            .collect()
+        handles.into_iter().map(|h| h.join().ok().flatten()).collect()
     });
 
     let mut book_title = dir
@@ -432,10 +468,15 @@ fn build_multi_file_book(
     let mut author = None;
     let mut series = None;
     let mut chapters = Vec::with_capacity(sorted.len());
+    let mut fingerprints = Vec::with_capacity(sorted.len());
     let mut cursor_ms: u64 = 0;
 
     let empty_map = serde_json::Map::new();
     for (i, (file, probe)) in sorted.iter().zip(probed.iter()).enumerate() {
+        let fname = file.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let fsize = fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+        fingerprints.push((fname, fsize));
+
         let tags = probe
             .as_ref()
             .and_then(|v| v.get("format"))
@@ -468,15 +509,19 @@ fn build_multi_file_book(
             duration_ms: dur_ms,
             file_url: encode_media_url(file),
             file_offset_ms: 0,
+            file_index: i,
+            remote_file_id: None,
         });
         cursor_ms += dur_ms;
     }
 
+    let sync_key = compute_sync_key(&fingerprints);
     let cover = find_folder_cover(dir)
         .or_else(|| sorted.first().and_then(|f| extract_embedded_cover(f, &id, covers_dir)));
 
     Book {
         id,
+        sync_key,
         title: book_title,
         author,
         series,
@@ -493,6 +538,7 @@ fn build_multi_file_book(
         added_at: now_ms(),
         last_played_at: 0,
         hidden: false,
+        downloaded: Some(true),
     }
 }
 
@@ -559,7 +605,6 @@ fn scan_directory_parallel(root_dir: &Path, covers_dir: &Path) -> Vec<Book> {
         }
     }
 
-    // Run all book metadata/cover scans in parallel across CPU threads!
     std::thread::scope(|s| {
         let handles: Vec<_> = jobs
             .into_iter()
@@ -575,19 +620,36 @@ fn scan_directory_parallel(root_dir: &Path, covers_dir: &Path) -> Vec<Book> {
 }
 
 // ============================================================================
-// HTTP 206 Byte-Range Media Protocol (Instant Seeking for Multi-Hour M4B/MP3)
+// HTTP 206 Byte-Range Media Protocol (Local Files + Google Drive Streaming!)
 // ============================================================================
 
-fn handle_media_request(req: tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let Some(file_path) = decode_media_path(req.uri().path()) else {
-        return Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .body(b"Not Found".to_vec())
-            .unwrap();
-    };
+fn sniff_audio_mime(file: &mut File) -> &'static str {
+    let mut header = [0u8; 16];
+    let n = file.read(&mut header).unwrap_or(0);
+    let _ = file.seek(SeekFrom::Start(0));
+    if n >= 8 && &header[4..8] == b"ftyp" {
+        return "audio/mp4";
+    }
+    if n >= 4 && &header[0..4] == b"fLaC" {
+        return "audio/flac";
+    }
+    if n >= 4 && &header[0..4] == b"OggS" {
+        return "audio/ogg";
+    }
+    if n >= 12 && &header[0..4] == b"RIFF" && &header[8..12] == b"WAVE" {
+        return "audio/wav";
+    }
+    if n >= 3 && &header[0..3] == b"ID3" {
+        return "audio/mpeg";
+    }
+    if n >= 2 && header[0] == 0xFF && (header[1] & 0xE0) == 0xE0 {
+        return "audio/mpeg";
+    }
+    "audio/mpeg"
+}
 
-    let Ok(mut file) = File::open(&file_path) else {
+pub fn serve_local_file(file_path: &Path, range_header: Option<&str>) -> Response<Vec<u8>> {
+    let Ok(mut file) = File::open(file_path) else {
         return Response::builder()
             .status(StatusCode::NOT_FOUND)
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
@@ -610,23 +672,19 @@ fn handle_media_request(req: tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
         Some("wav") => "audio/wav".to_string(),
         Some("aac") => "audio/aac".to_string(),
         Some("webp") => "image/webp".to_string(),
-        _ => mime_guess::from_path(&file_path)
+        Some(_) => mime_guess::from_path(file_path)
             .first_or_octet_stream()
             .to_string(),
+        None => sniff_audio_mime(&mut file).to_string(),
     };
 
-    if let Some(range_val) = req
-        .headers()
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-    {
+    if let Some(range_val) = range_header {
         if let Some(spec) = range_val.strip_prefix("bytes=") {
             let mut parts = spec.splitn(2, '-');
             let start = parts
                 .next()
                 .and_then(|s| s.parse::<u64>().ok())
                 .unwrap_or(0);
-            // Cap each streaming chunk to 2 MiB for snappy low-RAM seeking
             let max_chunk: u64 = 2 * 1024 * 1024;
             let requested_end = parts
                 .next()
@@ -681,11 +739,34 @@ fn handle_media_request(req: tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
         .unwrap()
 }
 
+fn handle_media_request(app: &AppHandle, req: tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let uri_path = req.uri().path();
+    let range_header = req
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok());
+
+    // Stream directly from Google Drive (or local offline cache!)
+    if let Some(file_id) = uri_path.strip_prefix("/gdrive/") {
+        let (base_dir, _, _) = app_paths(app);
+        return gdrive::stream_gdrive_media(&base_dir, file_id, range_header);
+    }
+
+    let Some(file_path) = decode_media_path(uri_path) else {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(b"Not Found".to_vec())
+            .unwrap();
+    };
+    serve_local_file(&file_path, range_header)
+}
+
 // ============================================================================
 // Tauri IPC Commands
 // ============================================================================
 
-fn app_paths(app: &AppHandle) -> (PathBuf, PathBuf) {
+fn app_paths(app: &AppHandle) -> (PathBuf, PathBuf, PathBuf) {
     let base = app
         .path()
         .app_data_dir()
@@ -694,19 +775,25 @@ fn app_paths(app: &AppHandle) -> (PathBuf, PathBuf) {
     let state_file = base.join("voice-state.json");
     let covers_dir = base.join("covers");
     let _ = fs::create_dir_all(&covers_dir);
-    (state_file, covers_dir)
+    (base, state_file, covers_dir)
+}
+
+#[tauri::command]
+fn get_device_id(app: AppHandle) -> String {
+    let (base, _, _) = app_paths(&app);
+    load_or_create_device_id(&base)
 }
 
 #[tauri::command]
 fn load_state(app: AppHandle) -> Option<Value> {
-    let (state_file, _) = app_paths(&app);
+    let (_, state_file, _) = app_paths(&app);
     let text = fs::read_to_string(state_file).ok()?;
     serde_json::from_str(&text).ok()
 }
 
 #[tauri::command]
 fn save_state(app: AppHandle, state: Value) -> bool {
-    let (state_file, _) = app_paths(&app);
+    let (_, state_file, _) = app_paths(&app);
     match serde_json::to_string_pretty(&state) {
         Ok(json) => fs::write(state_file, json).is_ok(),
         Err(_) => false,
@@ -731,7 +818,7 @@ async fn pick_folder(app: AppHandle) -> Option<String> {
 
 #[tauri::command]
 async fn pick_audio_files(app: AppHandle) -> Vec<Book> {
-    let (_, covers_dir) = app_paths(&app);
+    let (_, _, covers_dir) = app_paths(&app);
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
@@ -771,7 +858,7 @@ async fn pick_audio_files(app: AppHandle) -> Vec<Book> {
 
 #[tauri::command]
 async fn scan_folder(app: AppHandle, folder_path: String) -> Vec<Book> {
-    let (_, covers_dir) = app_paths(&app);
+    let (_, _, covers_dir) = app_paths(&app);
     let root = PathBuf::from(folder_path);
     if !root.exists() {
         return Vec::new();
@@ -783,7 +870,7 @@ async fn scan_folder(app: AppHandle, folder_path: String) -> Vec<Book> {
 
 #[tauri::command]
 async fn import_dropped_paths(app: AppHandle, paths: Vec<String>) -> Vec<Book> {
-    let (_, covers_dir) = app_paths(&app);
+    let (_, _, covers_dir) = app_paths(&app);
     tokio::task::spawn_blocking(move || {
         let mut out = Vec::new();
         for raw in paths {
@@ -814,6 +901,104 @@ fn open_external(app: AppHandle, target_url: String) -> Result<(), String> {
         Ok(())
     }
 }
+
+// --- Local `.voice/sync-<device>.json` Folder Sync Commands ---
+
+#[tauri::command]
+async fn folder_sync_read(folder_path: String) -> HashMap<String, SyncFile> {
+    let path = PathBuf::from(folder_path);
+    tokio::task::spawn_blocking(move || read_local_sync_files(&path))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn folder_sync_write(
+    app: AppHandle,
+    folder_path: String,
+    sync_file: SyncFile,
+) -> Result<(), String> {
+    let (base, _, _) = app_paths(&app);
+    let device_id = load_or_create_device_id(&base);
+    let path = PathBuf::from(folder_path);
+    tokio::task::spawn_blocking(move || write_local_sync_file(&path, &device_id, &sync_file))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// --- Google Drive OAuth, Browse, Scan, Stream, Download & Sync Commands ---
+
+#[tauri::command]
+fn gdrive_get_status(app: AppHandle) -> Option<GoogleDriveAuth> {
+    let (base, _, _) = app_paths(&app);
+    gdrive::load_auth(&base)
+}
+
+#[tauri::command]
+async fn gdrive_connect(app: AppHandle, req: GDriveConnectReq) -> Result<GoogleDriveAuth, String> {
+    let (base, _, _) = app_paths(&app);
+    let app_for_open = app.clone();
+    gdrive::oauth_connect(&base, req.client_id, req.client_secret, move |url| {
+        app_for_open
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+fn gdrive_disconnect(app: AppHandle) {
+    let (base, _, _) = app_paths(&app);
+    gdrive::clear_auth(&base);
+}
+
+#[tauri::command]
+async fn gdrive_list_folders(
+    app: AppHandle,
+    parent_id: Option<String>,
+) -> Result<Vec<DriveFolderItem>, String> {
+    let (base, _, _) = app_paths(&app);
+    gdrive::list_folders(&base, parent_id).await
+}
+
+#[tauri::command]
+async fn gdrive_scan_folder(
+    app: AppHandle,
+    folder_id: String,
+    folder_name: String,
+) -> Result<Vec<Book>, String> {
+    let (base, _, covers_dir) = app_paths(&app);
+    gdrive::scan_folder(&base, &covers_dir, folder_id, folder_name).await
+}
+
+#[tauri::command]
+async fn gdrive_download_book(app: AppHandle, file_ids: Vec<String>) -> Result<usize, String> {
+    let (base, _, _) = app_paths(&app);
+    gdrive::download_files_offline(&base, file_ids).await
+}
+
+#[tauri::command]
+async fn gdrive_sync_read(
+    app: AppHandle,
+    folder_id: String,
+) -> Result<HashMap<String, SyncFile>, String> {
+    let (base, _, _) = app_paths(&app);
+    gdrive::read_gdrive_sync_files(&base, &folder_id).await
+}
+
+#[tauri::command]
+async fn gdrive_sync_write(
+    app: AppHandle,
+    folder_id: String,
+    sync_file: SyncFile,
+) -> Result<(), String> {
+    let (base, _, _) = app_paths(&app);
+    let device_id = load_or_create_device_id(&base);
+    gdrive::write_gdrive_sync_file(&base, &folder_id, &device_id, &sync_file).await
+}
+
+// --- Audiobookshelf REST Client ---
 
 #[tauri::command]
 async fn abs_login(req: AbsLoginReq) -> Result<AbsLoginRes, String> {
@@ -968,6 +1153,8 @@ async fn abs_fetch_books(req: AbsFetchReq) -> Result<Vec<Book>, String> {
                         duration_ms: d_ms,
                         file_url: stream_url.clone(),
                         file_offset_ms: st_ms,
+                        file_index: 0,
+                        remote_file_id: None,
                     });
                 }
             }
@@ -979,11 +1166,14 @@ async fn abs_fetch_books(req: AbsFetchReq) -> Result<Vec<Book>, String> {
                     duration_ms: dur_ms,
                     file_url: stream_url,
                     file_offset_ms: 0,
+                    file_index: 0,
+                    remote_file_id: None,
                 });
             }
 
             books.push(Book {
                 id: format!("abs-{}", item_id),
+                sync_key: None,
                 title,
                 author,
                 series,
@@ -1003,6 +1193,7 @@ async fn abs_fetch_books(req: AbsFetchReq) -> Result<Vec<Book>, String> {
                 added_at: now_ms(),
                 last_played_at: 0,
                 hidden: false,
+                downloaded: Some(false),
             });
         }
     }
@@ -1015,8 +1206,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol("voice-media", |_ctx, req| handle_media_request(req))
+        .register_uri_scheme_protocol("voice-media", |ctx, req| {
+            handle_media_request(ctx.app_handle(), req)
+        })
         .invoke_handler(tauri::generate_handler![
+            get_device_id,
             load_state,
             save_state,
             pick_folder,
@@ -1024,6 +1218,16 @@ pub fn run() {
             scan_folder,
             import_dropped_paths,
             open_external,
+            folder_sync_read,
+            folder_sync_write,
+            gdrive_get_status,
+            gdrive_connect,
+            gdrive_disconnect,
+            gdrive_list_folders,
+            gdrive_scan_folder,
+            gdrive_download_book,
+            gdrive_sync_read,
+            gdrive_sync_write,
             abs_login,
             abs_fetch_books
         ])

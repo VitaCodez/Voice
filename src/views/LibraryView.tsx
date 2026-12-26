@@ -2,6 +2,8 @@ import React, { useMemo } from "react";
 import {
   BookOpen,
   ChevronRight,
+  Cloud,
+  CloudCheck,
   EyeOff,
   FolderPlus,
   Layers,
@@ -269,6 +271,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                 )}
               </div>
+              {book.source === "gdrive" && (
+                <span
+                  className="cloud-pill"
+                  title={book.downloaded ? "Synced with Google Drive (offline ready)" : "Streaming from Google Drive"}
+                >
+                  {book.downloaded ? <CloudCheck size={13} /> : <Cloud size={13} />}
+                  <span>{book.downloaded ? "Offline" : "Drive"}</span>
+                </span>
+              )}
               {book.hidden && (
                 <span className="hidden-pill">
                   <EyeOff size={12} /> Hidden

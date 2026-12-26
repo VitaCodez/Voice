@@ -86,6 +86,22 @@ const natTree = {
 };
 assert.equal(Bend.par_tree_sum(natTree), 100);
 
+// 9. Cross-device LWW sync merge & bookmark tombstone resolution
+const pOld = { $: "SyncPlace", file_idx: 0, pos_ms: 12000, played_at: 1000 };
+const pNew = { $: "SyncPlace", file_idx: 2, pos_ms: 45000, played_at: 2500 };
+const mergedPlace = Bend.par_sync_merge_places({
+  $: "PNode",
+  left: { $: "PLeaf", place: pOld },
+  right: { $: "PLeaf", place: pNew },
+});
+assert.equal(mergedPlace.file_idx, 2);
+assert.equal(mergedPlace.pos_ms, 45000);
+assert.equal(mergedPlace.played_at, 2500);
+assert.equal(Bend.sync_clamp_place(pNew, 30000).pos_ms, 30000);
+assert.equal(Bend.sync_resolve_bookmark(100, 200, 0).$, "TakeRemote");
+assert.equal(Bend.sync_resolve_bookmark(300, 200, 0).$, "KeepLocal");
+assert.equal(Bend.sync_resolve_bookmark(300, 200, 350).$, "Tombstoned");
+
 console.log(
   "ALL BEND 2 RUNTIME TESTS PASSED!",
   JSON.stringify({

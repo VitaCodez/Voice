@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import {
   BookmarkPlus,
   Check,
+  CheckCircle2,
+  Download,
   Gauge,
   Moon,
   Plus,
@@ -366,11 +368,13 @@ export const EditBookModal: React.FC<{
   book: Book;
   onSave: (updates: Partial<Book>) => void;
   onDelete: () => void;
+  onDownloadOffline?: () => Promise<void>;
   onClose: () => void;
-}> = ({ book, onSave, onDelete, onClose }) => {
+}> = ({ book, onSave, onDelete, onDownloadOffline, onClose }) => {
   const [title, setTitle] = useState(book.title);
   const [author, setAuthor] = useState(book.author ?? "");
   const [series, setSeries] = useState(book.series ?? "");
+  const [downloading, setDownloading] = useState(false);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -397,6 +401,31 @@ export const EditBookModal: React.FC<{
           <span>Series</span>
           <input className="m3-input" value={series} onChange={(e) => setSeries(e.target.value)} />
         </label>
+
+        {book.source === "gdrive" && onDownloadOffline && (
+          <button
+            type="button"
+            className={`wide-option-btn ${book.downloaded ? "is-active" : ""}`}
+            disabled={downloading || Boolean(book.downloaded)}
+            onClick={async () => {
+              setDownloading(true);
+              try {
+                await onDownloadOffline();
+              } finally {
+                setDownloading(false);
+              }
+            }}
+          >
+            {book.downloaded ? <CheckCircle2 size={17} /> : <Download size={17} />}
+            <span>
+              {book.downloaded
+                ? "Downloaded for offline listening"
+                : downloading
+                  ? "Downloading from Google Drive..."
+                  : "Download for offline listening"}
+            </span>
+          </button>
+        )}
 
         <div className="quick-state-row">
           <button

@@ -4,6 +4,7 @@ import ./bend/playback.bend as Playback
 import ./bend/sleeptimer.bend as Sleep
 import ./bend/bookmarks.bend as Bookmarks
 import ./bend/parallel.bend as Par
+import ./bend/sync.bend as Sync
 
 # ============================================================================
 # Voice Desktop — Formal Laws (LAWS.bend)
@@ -126,3 +127,29 @@ law bookmark_add_increments_len:
 law par_tree_sum_eq_seq:
   for +t: T.NatTree
   {Par.tree_sum(t) == Par.list_sum(Par.tree_to_list(t)) : Nat}
+
+# --- 7. Cross-Device Sync Safety & Monotonicity Laws ---
+
+law sync_merge_idempotent:
+  for +a: Sync.SyncPlace
+  {Sync.merge_place(a, a) == a : Sync.SyncPlace}
+
+law sync_merge_ge_left_time:
+  for +a: Sync.SyncPlace
+  for +b: Sync.SyncPlace
+  {Nat.is_ge(Sync.place_time(Sync.merge_place(a, b)), Sync.place_time(a)) == True{} : Bool}
+
+law sync_merge_ge_right_time:
+  for +a: Sync.SyncPlace
+  for +b: Sync.SyncPlace
+  {Nat.is_ge(Sync.place_time(Sync.merge_place(a, b)), Sync.place_time(b)) == True{} : Bool}
+
+law sync_clamp_place_bounded:
+  for p: Sync.SyncPlace
+  for +dur: Nat
+  {Nat.is_le(Sync.place_pos(Sync.clamp_place(p, dur)), dur) == True{} : Bool}
+
+law sync_tombstone_wins_when_newer:
+  for +lt: Nat
+  for +rt: Nat
+  {Sync.resolve_bookmark(lt, rt, 1n+Nat.max(lt, rt)) == Sync.Tombstoned{} : Sync.SyncBookmarkDecision}

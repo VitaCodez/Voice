@@ -1,10 +1,21 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Book, PersistedVoiceState } from "../types";
+import type {
+  Book,
+  DriveFolderItem,
+  GoogleDriveAuth,
+  PersistedVoiceState,
+  SyncFile,
+} from "../types";
 
 export const DesktopBridge = {
   isDesktop(): boolean {
     return isTauri();
+  },
+
+  async getDeviceId(): Promise<string> {
+    if (!isTauri()) return "browser-preview";
+    return invoke<string>("get_device_id");
   },
 
   async loadState(): Promise<PersistedVoiceState | null> {
@@ -45,6 +56,68 @@ export const DesktopBridge = {
     await invoke("open_external", { targetUrl });
   },
 
+  // --- Voice-compatible `.voice/sync-<device>.json` Folder Sync ---
+
+  async folderSyncRead(folderPath: string): Promise<Record<string, SyncFile>> {
+    if (!isTauri()) return {};
+    return invoke<Record<string, SyncFile>>("folder_sync_read", { folderPath });
+  },
+
+  async folderSyncWrite(folderPath: string, syncFile: SyncFile): Promise<void> {
+    if (!isTauri()) return;
+    await invoke("folder_sync_write", { folderPath, syncFile });
+  },
+
+  // --- Google Drive Cloud Integration ---
+
+  async gdriveGetStatus(): Promise<GoogleDriveAuth | null> {
+    if (!isTauri()) return null;
+    return invoke<GoogleDriveAuth | null>("gdrive_get_status");
+  },
+
+  async gdriveConnect(req: {
+    clientId: string;
+    clientSecret?: string;
+  }): Promise<GoogleDriveAuth> {
+    return invoke<GoogleDriveAuth>("gdrive_connect", {
+      req: { clientId: req.clientId, clientSecret: req.clientSecret ?? "" },
+    });
+  },
+
+  async gdriveDisconnect(): Promise<void> {
+    if (!isTauri()) return;
+    await invoke("gdrive_disconnect");
+  },
+
+  async gdriveListFolders(parentId?: string): Promise<DriveFolderItem[]> {
+    if (!isTauri()) return [];
+    return invoke<DriveFolderItem[]>("gdrive_list_folders", {
+      parentId: parentId ?? null,
+    });
+  },
+
+  async gdriveScanFolder(folderId: string, folderName: string): Promise<Book[]> {
+    if (!isTauri()) return [];
+    return invoke<Book[]>("gdrive_scan_folder", { folderId, folderName });
+  },
+
+  async gdriveDownloadBook(fileIds: string[]): Promise<number> {
+    if (!isTauri()) return 0;
+    return invoke<number>("gdrive_download_book", { fileIds });
+  },
+
+  async gdriveSyncRead(folderId: string): Promise<Record<string, SyncFile>> {
+    if (!isTauri()) return {};
+    return invoke<Record<string, SyncFile>>("gdrive_sync_read", { folderId });
+  },
+
+  async gdriveSyncWrite(folderId: string, syncFile: SyncFile): Promise<void> {
+    if (!isTauri()) return;
+    await invoke("gdrive_sync_write", { folderId, syncFile });
+  },
+
+  // --- Audiobookshelf ---
+
   async absLogin(req: {
     serverUrl: string;
     username: string;
@@ -56,6 +129,8 @@ export const DesktopBridge = {
   async absFetchBooks(req: { serverUrl: string; token: string }): Promise<Book[]> {
     return invoke<Book[]>("abs_fetch_books", { req });
   },
+
+  // --- Window Controls ---
 
   async minimizeWindow(): Promise<void> {
     if (!isTauri()) return;

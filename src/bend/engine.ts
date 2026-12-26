@@ -393,6 +393,67 @@ export const VoiceEngine = {
       dy: (pt.y_scaled - 5000) / 100,
     }));
   },
+
+  // 9. Formally verified cross-device sync LWW merge (parallel across N devices)
+  mergeSyncPlacesParallel(
+    places: Array<{ fileIdx: number; posMs: number; playedAt: number }>,
+  ): { fileIdx: number; posMs: number; playedAt: number } | null {
+    if (places.length === 0) return null;
+    const tree = buildBalancedTree(
+      places,
+      (p) => ({
+        $: "PLeaf",
+        place: {
+          $: "SyncPlace",
+          file_idx: safeNat(p.fileIdx),
+          pos_ms: safeNat(p.posMs),
+          played_at: safeNat(p.playedAt),
+        },
+      }),
+      (left, right) => ({ $: "PNode", left, right }),
+    );
+    const merged = Bend.par_sync_merge_places(tree);
+    return {
+      fileIdx: Number(merged.file_idx),
+      posMs: Number(merged.pos_ms),
+      playedAt: Number(merged.played_at),
+    };
+  },
+
+  clampSyncPlace(
+    place: { fileIdx: number; posMs: number; playedAt: number },
+    durationMs: number,
+  ): { fileIdx: number; posMs: number; playedAt: number } {
+    const res = Bend.sync_clamp_place(
+      {
+        $: "SyncPlace",
+        file_idx: safeNat(place.fileIdx),
+        pos_ms: safeNat(place.posMs),
+        played_at: safeNat(place.playedAt),
+      },
+      safeNat(durationMs),
+    );
+    return {
+      fileIdx: Number(res.file_idx),
+      posMs: Number(res.pos_ms),
+      playedAt: Number(res.played_at),
+    };
+  },
+
+  resolveBookmarkConflict(
+    localTs: number,
+    remoteTs: number,
+    deletedTs: number,
+  ): "KeepLocal" | "TakeRemote" | "Tombstoned" {
+    const res = Bend.sync_resolve_bookmark(
+      safeNat(localTs),
+      safeNat(remoteTs),
+      safeNat(deletedTs),
+    );
+    if (res.$ === "Tombstoned") return "Tombstoned";
+    if (res.$ === "TakeRemote") return "TakeRemote";
+    return "KeepLocal";
+  },
 };
 
 // Async helper: load any cover image into a 32x32 canvas and extract its dominant seed color via Bend's parallel tree!

@@ -33,10 +33,13 @@ export interface Chapter {
   durationMs: number;
   fileUrl: string;
   fileOffsetMs: number;
+  fileIndex?: number;
+  remoteFileId?: string;
 }
 
 export interface Book {
   id: string;
+  syncKey?: string;
   title: string;
   author: string | null;
   series: string | null;
@@ -47,12 +50,13 @@ export interface Book {
   skipSilence: boolean;
   gainDb: number;
   chapters: Chapter[];
-  source: "demo" | "local" | "audiobookshelf";
+  source: "demo" | "local" | "gdrive" | "audiobookshelf";
   folderPath?: string;
   filePath?: string;
   addedAt: number;
   lastPlayedAt: number;
   hidden: boolean;
+  downloaded?: boolean;
 }
 
 export interface Bookmark {
@@ -62,6 +66,7 @@ export interface Bookmark {
   title: string;
   kind: BookmarkKind;
   createdAt: number;
+  changedAt?: number;
 }
 
 export type HistoryEventKind =
@@ -103,6 +108,65 @@ export interface AudiobookshelfConfig {
   lastSyncAt: number;
 }
 
+export interface GoogleDriveAuth {
+  clientId: string;
+  clientSecret?: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAtMs: number;
+  email: string;
+  displayName: string;
+  folderId?: string | null;
+  folderName?: string | null;
+}
+
+export interface DriveFolderItem {
+  id: string;
+  name: string;
+}
+
+export interface SyncedPlace {
+  file: number;
+  position: number;
+  playedAt: number;
+  status?: "CURRENT" | "NOT_STARTED" | "FINISHED" | null;
+  speed?: number;
+}
+
+export interface SyncedText {
+  value: string | null;
+  changedAt: number;
+}
+
+export interface SyncedFlag {
+  value: boolean;
+  changedAt: number;
+}
+
+export interface SyncedBookmark {
+  file: number;
+  time: number;
+  title?: string | null;
+  kind: BookmarkKind;
+  addedAt: number;
+  changedAt: number;
+}
+
+export interface SyncedBook {
+  place?: SyncedPlace | null;
+  name?: SyncedText | null;
+  author?: SyncedText | null;
+  series?: SyncedText | null;
+  part?: SyncedText | null;
+  hidden?: SyncedFlag | null;
+  bookmarks?: Record<string, SyncedBookmark>;
+  deletedBookmarks?: Record<string, number>;
+}
+
+export interface SyncFile {
+  books: Record<string, SyncedBook>;
+}
+
 export interface VoiceSettings {
   themeMode: ThemeMode;
   colorScheme: ThemeColorScheme;
@@ -116,6 +180,7 @@ export interface VoiceSettings {
   groupMode: GroupMode;
   showHiddenBooks: boolean;
   masterVolume: number; // 0..1
+  folderSyncEnabled: boolean;
 }
 
 export interface RgbColor {
@@ -156,6 +221,7 @@ export interface StarSpec {
 export interface PersistedVoiceState {
   books: Book[];
   bookmarks: Bookmark[];
+  deletedBookmarks?: Record<string, number>;
   history: HistoryEvent[];
   folders: string[];
   activeBookId: string | null;
