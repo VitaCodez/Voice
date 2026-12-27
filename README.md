@@ -1,53 +1,35 @@
 # Voice Desktop
 
-A fast, lightweight, standalone **Tauri 2 + Rust** Windows desktop port of [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice) adapted for PC (Spotify-desktop-style sidebar, persistent bottom player bar, collapsible chapters/bookmarks inspector, and full-screen cover-themed Aurora player), powered by **Bend 2** with **28 formal mathematical proofs** (`LAWS.bend` + `PROOF.bend`) and **parallel divide-and-conquer core algorithms**.
+A fast, lightweight, standalone **Tauri 2 + Rust** Windows desktop port of [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice) adapted for PC — with a Spotify-style desktop sidebar, persistent bottom player bar, collapsible chapters & bookmarks inspector, and full-screen cover-themed Aurora player.
 
 ## Download
 
 Grab the latest standalone Windows executable (~7 MB, zero external dependencies) from [Releases](https://github.com/VitaCodez/Voice/releases/latest).
 
-## Architecture
+## Features
 
-- **Bend 2 Parallel Core (`bend/`)**:
-  - `bend/types.bend` — Pure `Data`-kinded domain ADTs and balanced binary trees (`ColorTree`, `EnergyTree`, `BookStatTree`, `SortTree`, `NatTree`).
-  - `bend/playback.bend` — Formally verified playback state machine (position clamping, rewind/fast-forward, smart auto-rewind, speed `0.50×–3.50×`, skip `5s–120s`, gain `0–18 dB`, chapter lookup, book progress & category classification).
-  - `bend/sleeptimer.bend` — Formally verified sleep timer countdown & final-30-second fade-out gain curve.
-  - `bend/bookmarks.bend` — Clamped bookmark creation, category filtering, 2-row collision-free `BookBar` pin lifting, and history day bucketing.
-  - `bend/sync.bend` — Formally verified Last-Write-Wins cross-device playback place merge (`SyncPlace`, `par_merge_places`) and bookmark tombstone conflict resolution.
-  - `bend/parallel.bend` — Parallel fork-join (`a b = f(l) g(r)`) algorithms for cover dominant-color extraction, Material 3 Expressive Light/Dark/Pure-Black tonal palette derivation, audio PCM silence/energy analysis, library stats aggregation, divide-and-conquer merge sort, Aurora sparkle star field, and wavy seekbar geometry.
-  - `bend/voice.bend` — Unified library module compiled via `bend bend/voice.bend -o src/generated/voice-bend.mjs`.
-  - `bend/cli.bend` — Standalone parallel CLI entrypoint with `!` GPU/multi-core dispatch (`bend bend/cli.bend -o build/voice-engine.c`).
-- **Formal Verification (`LAWS.bend` & `PROOF.bend`)**:
-  - 28 formal safety, bounds, monotonicity, sync convergence, and parallel-equivalence laws mechanically proven with zero `@unsafe` definitions.
-- **Native Rust / Tauri 2 Desktop Shell (`src-tauri/`)**:
-  - Zero bundled Chromium / zero Node runtime — uses Windows' built-in Edge WebView2 for a tiny native `.exe` and low RAM usage.
-  - Custom `voice-media` HTTP `206 Partial Content` byte-range streaming protocol in Rust for instant seeking across multi-hour M4B/MP3/M4A/FLAC/OGG/WAV audiobooks — both local files and direct **Google Drive** streams with optional offline caching.
-  - Direct **Google Drive** OAuth 2.0 PKCE integration (`src-tauri/src/gdrive.rs`) with Drive folder browsing, parallel metadata scanning, streaming playback, offline download, and `.voice/sync-<deviceId>.json` cloud sync.
-  - **Voice Android wire-compatible folder sync** (`src-tauri/src/sync.rs`): uses `SHA-256("${fileName}/${fileSize}\n")` fingerprints and `.voice/sync-<deviceId>.json` files so progress & bookmarks sync seamlessly across PC, Android Voice, Google Drive for Desktop, OneDrive, and Syncthing.
-  - Multi-threaded pure-Rust local & cloud scanner (`std::thread::scope` + `lofty` + native MP3 frame-count, M4B `chap`/`chpl`, ID3v2 `CHAP`, and Vorbis chapter parsing — zero external `ffmpeg`/`ffprobe` dependencies), native OS dialogs, drag-and-drop file/folder import, persistent JSON store, and native Audiobookshelf REST client.
-- **Material 3 Expressive Desktop UI (`src/`)**:
-  - Authentic `Literata` optical-size serif typography, morphing `Cookie9Sided ↔ Squircle` play button, animated `WavySeekBar` with `"Back to MM:SS"` jump-back pill, segmented `BookBar` with lifted category pins, animated cover-themed `AuroraBackground` with starry Night Mode during sleep timer, Settings islands with live Theme previews & 6 color schemes, and Web Audio playback with Volume Boost & Trim Silence.
+- **Lightweight & Standalone:** Native Tauri 2 + Rust binary (~7 MB) using Windows' built-in Edge WebView2 — no bundled Chromium, no Node runtime, and no FFmpeg required.
+- **Material 3 Expressive Desktop UI:** `Literata` serif typography, morphing play button, animated wavy seekbar with `"Back to MM:SS"` jump-back pill, segmented chapter/bookmark timeline, full-screen cover-themed Aurora player with starry Night Mode during sleep timer, and 6 color schemes (Light, Dark, Pure Black).
+- **Rich Playback Controls:** Playback speed (`0.50×–3.50×`), Volume Boost (`0–18 dB`), Trim Silence, smart auto-rewind on resume, configurable skip interval (`5s–120s`), and Sleep Timer (timed with 30-second fade-out or end of chapter).
+- **Native Metadata & Chapter Parsing:** Multi-threaded pure-Rust scanner supporting MP3 (exact MPEG frame-count duration + ID3v2 `CHAP`), M4B/M4A (QuickTime `chap` & Nero `chpl` chapters), FLAC/OGG/Opus (`CHAPTERxxx`), WAV, AAC, and embedded cover art.
+- **Cross-Device Sync & Cloud Sources:**
+  - **Voice Android-compatible folder sync:** Reads and writes `.voice/sync-<deviceId>.json` using `SHA-256("${fileName}/${fileSize}\n")` fingerprints — syncs progress, speed, and bookmarks seamlessly with Voice on Android via Google Drive for Desktop, OneDrive, or Syncthing.
+  - **Direct Google Drive integration:** OAuth 2.0 PKCE sign-in, folder browser, HTTP 206 byte-range streaming, optional offline download cache, and cloud progress sync.
+  - **Audiobookshelf** REST client + local folder watching & drag-and-drop import.
 
-## Commands
+## Development
 
 ```bash
-# 1. Verify all 28 formal laws in LAWS.bend via PROOF.bend
-npm run bend:prove
-# (or directly: bend PROOF.bend)
-
-# 2. Build the Bend 2 core engine (.mjs) & run runtime tests
-npm run bend:build
-npm run test:bend
-
-# 3. Emit parallel multi-core/GPU C source
-npm run bend:c
-
-# 4. Run Voice Desktop in Tauri 2 dev mode
+# Run in Tauri 2 dev mode
 npm run dev
 
-# 5. Build lightweight native release executable (src-tauri/target/release/voice-desktop.exe)
+# Build standalone Windows executable (src-tauri/target/release/voice-desktop.exe)
 npm run build:exe
 
-# 6. Build full Windows installer (.msi / .exe NSIS)
+# Build full Windows installers (.msi / NSIS .exe)
 npm run build
 ```
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE), matching upstream [PaulWoitaschek/Voice](https://github.com/PaulWoitaschek/Voice).
