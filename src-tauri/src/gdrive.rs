@@ -1,10 +1,9 @@
+use crate::audio_meta::{self, AudioFileMeta};
 use crate::sync::{
     compute_sync_key, own_sync_filename, parse_sync_file, SyncFile, VOICE_SYNC_DIR,
 };
-use crate::{
-    clean_stem, fnv1a_hex, is_audio_name, natural_cmp, now_ms, run_hidden, tag_get, Book, Chapter,
-    COVER_NAMES,
-};
+use crate::{clean_stem, fnv1a_hex, is_audio_name, natural_cmp, now_ms, Book, Chapter, COVER_NAMES};
+use std::io::{Read, Seek, SeekFrom};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -440,65 +439,123 @@ pub async fn list_folders(
         .collect())
 }
 
-fn probe_gdrive_audio(file_id: &str, token: &str) -> Option<Value> {
-    let url = format!("{}/files/{}?alt=media&supportsAllDrives=true", DRIVE_API, file_id);
-    let auth_header = format!("Authorization: Bearer {}\r\n", token);
-    let out = run_hidden(
-        "ffprobe",
-        &[
-            "-v",
-            "quiet",
-            "-headers",
-            &auth_header,
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_chapters",
-            &url,
-        ],
-    )?;
-    if !out.status.success() {
-        return None;
-    }
-    serde_json::from_slice(&out.stdout).ok()
+const HTTP_RANGE_BLOCK_SIZE: u64 = 64 * 1024;
+const HTTP_RANGE_MAX_BLOCKS: usize = 64;
+
+/// Pure-Rust `Read + Seek` adapter over Google Drive HTTP Range requests (zero ffprobe/ffmpeg).
+struct DriveRangeReader {
+    client: reqwest::blocking::Client,
+    url: String,
+    token: String,
+    len: u64,
+    pos: u64,
+    blocks: HashMap<u64, Vec<u8>>,
 }
 
-fn extract_gdrive_embedded_cover(file_id: &str, token: &str, covers_dir: &Path) -> Option<PathBuf> {
-    let _ = fs::create_dir_all(covers_dir);
-    let out_path = covers_dir.join(format!("gdrive-emb-{}.jpg", file_id));
-    if out_path.exists() && fs::metadata(&out_path).map(|m| m.len() > 200).unwrap_or(false) {
-        return Some(out_path);
+impl DriveRangeReader {
+    fn new(file_id: &str, token: &str, len: u64) -> Self {
+        Self {
+            client: reqwest::blocking::Client::new(),
+            url: format!("{}/files/{}?alt=media&supportsAllDrives=true", DRIVE_API, file_id),
+            token: token.to_string(),
+            len,
+            pos: 0,
+            blocks: HashMap::new(),
+        }
     }
-    let url = format!("{}/files/{}?alt=media&supportsAllDrives=true", DRIVE_API, file_id);
-    let auth_header = format!("Authorization: Bearer {}\r\n", token);
-    let out_str = out_path.to_string_lossy();
-    let res = run_hidden(
-        "ffmpeg",
-        &[
-            "-y",
-            "-v",
-            "quiet",
-            "-headers",
-            &auth_header,
-            "-i",
-            &url,
-            "-an",
-            "-vcodec",
-            "mjpeg",
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=512:-1",
-            &out_str,
-        ],
-    );
-    if res.map(|r| r.status.success()).unwrap_or(false)
-        && fs::metadata(&out_path).map(|m| m.len() > 200).unwrap_or(false)
-    {
-        return Some(out_path);
+
+    fn fetch_block(&mut self, block_idx: u64) -> std::io::Result<&[u8]> {
+        if !self.blocks.contains_key(&block_idx) {
+            if self.blocks.len() >= HTTP_RANGE_MAX_BLOCKS {
+                self.blocks.clear();
+            }
+            let start = block_idx * HTTP_RANGE_BLOCK_SIZE;
+            if start >= self.len {
+                return Ok(&[]);
+            }
+            let end = (start + HTTP_RANGE_BLOCK_SIZE - 1).min(self.len.saturating_sub(1));
+            let res = self
+                .client
+                .get(&self.url)
+                .bearer_auth(&self.token)
+                .header(header::RANGE, format!("bytes={}-{}", start, end))
+                .send()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+            if !res.status().is_success() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("HTTP {}", res.status().as_u16()),
+                ));
+            }
+            let bytes = res
+                .bytes()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?
+                .to_vec();
+            self.blocks.insert(block_idx, bytes);
+        }
+        Ok(self.blocks.get(&block_idx).map(|v| v.as_slice()).unwrap_or(&[]))
     }
-    let _ = fs::remove_file(&out_path);
-    None
+}
+
+impl Read for DriveRangeReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.len || out.is_empty() {
+            return Ok(0);
+        }
+        let block_idx = self.pos / HTTP_RANGE_BLOCK_SIZE;
+        let offset_in_block = (self.pos % HTTP_RANGE_BLOCK_SIZE) as usize;
+        let block = self.fetch_block(block_idx)?;
+        if offset_in_block >= block.len() {
+            return Ok(0);
+        }
+        let avail = block.len() - offset_in_block;
+        let to_copy = avail.min(out.len());
+        out[..to_copy].copy_from_slice(&block[offset_in_block..offset_in_block + to_copy]);
+        self.pos += to_copy as u64;
+        Ok(to_copy)
+    }
+}
+
+impl Seek for DriveRangeReader {
+    fn seek(&mut self, style: SeekFrom) -> std::io::Result<u64> {
+        let next = match style {
+            SeekFrom::Start(o) => o as i128,
+            SeekFrom::End(o) => self.len as i128 + o as i128,
+            SeekFrom::Current(o) => self.pos as i128 + o as i128,
+        };
+        if next < 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "negative seek",
+            ));
+        }
+        self.pos = (next as u64).min(self.len);
+        Ok(self.pos)
+    }
+}
+
+fn probe_gdrive_audio(
+    file: &DriveFileMeta,
+    token: &str,
+    cache_dir: &Path,
+) -> AudioFileMeta {
+    let cached = cache_dir.join(&file.id);
+    if cached.exists() && cached.is_file() {
+        if let Ok(f) = fs::File::open(&cached) {
+            let mut reader = std::io::BufReader::with_capacity(64 * 1024, f);
+            return audio_meta::probe_reader(&mut reader, &file.name, true);
+        }
+    }
+    let size_bytes = file
+        .size
+        .as_deref()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    if size_bytes == 0 {
+        return AudioFileMeta::default();
+    }
+    let mut reader = DriveRangeReader::new(&file.id, token, size_bytes);
+    audio_meta::probe_reader(&mut reader, &file.name, false)
 }
 
 fn download_cover_blocking(
@@ -556,7 +613,7 @@ enum DriveBookJob {
 }
 
 /// Scans a Google Drive folder recursively, computes Voice-compatible SHA-256 `syncKey`s,
-/// caches cover images, and probes chapters/durations via HTTP range `ffprobe` in parallel.
+/// caches cover images, and probes chapters/durations via pure-Rust HTTP range reading in parallel.
 pub async fn scan_folder(
     app_data_dir: &Path,
     covers_dir: &Path,
@@ -671,28 +728,16 @@ fn build_drive_book(
             cover,
             root_folder_id,
         } => {
-            let probe = probe_gdrive_audio(&file.id, token);
-            let empty_map = serde_json::Map::new();
-            let tags = probe
-                .as_ref()
-                .and_then(|v| v.get("format"))
-                .and_then(|f| f.get("tags"))
-                .and_then(|t| t.as_object())
-                .unwrap_or(&empty_map);
+            let meta = probe_gdrive_audio(&file, token, cache_dir);
+            let duration_ms = if meta.duration_ms > 0 {
+                meta.duration_ms.max(1000)
+            } else {
+                1_800_000
+            };
 
-            let duration_sec = probe
-                .as_ref()
-                .and_then(|v| v.get("format"))
-                .and_then(|f| f.get("duration"))
-                .and_then(|d| d.as_str())
-                .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(1800.0);
-            let duration_ms = ((duration_sec * 1000.0).round() as u64).max(1000);
-
-            let title = tag_get(tags, &["album", "title"])
-                .unwrap_or_else(|| clean_stem(Path::new(&file.name)));
-            let author = tag_get(tags, &["artist", "album_artist", "composer", "author"]);
-            let series = tag_get(tags, &["series", "grouping"]);
+            let title = meta.best_book_title(clean_stem(Path::new(&file.name)));
+            let author = meta.best_author();
+            let series = meta.series.clone();
             let id = format!("gdrive-{}", fnv1a_hex(&file.id));
             let media_url = encode_gdrive_media_url(&file.id);
             let size_bytes = file.size.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
@@ -700,39 +745,19 @@ fn build_drive_book(
             let downloaded = cache_dir.join(&file.id).exists();
 
             let mut chapters = Vec::new();
-            if let Some(arr) = probe
-                .as_ref()
-                .and_then(|v| v.get("chapters"))
-                .and_then(|c| c.as_array())
-            {
-                for (idx, ch) in arr.iter().enumerate() {
-                    let start_s = ch
-                        .get("start_time")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse::<f64>().ok())
-                        .unwrap_or(0.0);
-                    let end_s = ch
-                        .get("end_time")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse::<f64>().ok())
-                        .unwrap_or(duration_sec);
-                    let start_ms = (start_s.max(0.0) * 1000.0).round() as u64;
-                    let end_ms = ((end_s.max(0.0) * 1000.0).round() as u64).max(start_ms + 500);
-                    let ch_tags = ch.get("tags").and_then(|t| t.as_object());
-                    let name = ch_tags
-                        .and_then(|m| tag_get(m, &["title"]))
-                        .unwrap_or_else(|| format!("Chapter {}", idx + 1));
-                    chapters.push(Chapter {
-                        id: format!("{}-ch-{}", id, idx),
-                        name,
-                        start_ms,
-                        duration_ms: end_ms.saturating_sub(start_ms).max(500),
-                        file_url: media_url.clone(),
-                        file_offset_ms: start_ms,
-                        file_index: 0,
-                        remote_file_id: Some(file.id.clone()),
-                    });
-                }
+            for (idx, ch) in meta.chapters.iter().enumerate() {
+                let start_ms = ch.start_ms;
+                let end_ms = ch.end_ms.max(start_ms + 500);
+                chapters.push(Chapter {
+                    id: format!("{}-ch-{}", id, idx),
+                    name: ch.title.clone(),
+                    start_ms,
+                    duration_ms: end_ms.saturating_sub(start_ms).max(500),
+                    file_url: media_url.clone(),
+                    file_offset_ms: start_ms,
+                    file_index: 0,
+                    remote_file_id: Some(file.id.clone()),
+                });
             }
             if chapters.is_empty() {
                 chapters.push(Chapter {
@@ -755,7 +780,11 @@ fn build_drive_book(
                         .unwrap_or("jpg");
                     download_cover_blocking(&c.id, ext, token, covers_dir)
                 })
-                .or_else(|| extract_gdrive_embedded_cover(&file.id, token, covers_dir))
+                .or_else(|| {
+                    meta.cover.as_ref().and_then(|c| {
+                        audio_meta::save_cover_bytes(c, &format!("gdrive-emb-{}", file.id), covers_dir)
+                    })
+                })
                 .as_deref()
                 .map(crate::encode_media_url);
 
@@ -789,12 +818,15 @@ fn build_drive_book(
             root_folder_id,
         } => {
             let id = format!("gdrive-{}", fnv1a_hex(&dir_id));
-            let probed: Vec<Option<Value>> = std::thread::scope(|s| {
+            let probed: Vec<AudioFileMeta> = std::thread::scope(|s| {
                 let handles: Vec<_> = files
                     .iter()
-                    .map(|f| s.spawn(move || probe_gdrive_audio(&f.id, token)))
+                    .map(|f| s.spawn(move || probe_gdrive_audio(f, token, cache_dir)))
                     .collect();
-                handles.into_iter().map(|h| h.join().ok().flatten()).collect()
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or_default())
+                    .collect()
             });
 
             let mut title = dir_name;
@@ -804,38 +836,30 @@ fn build_drive_book(
             let mut fingerprints = Vec::with_capacity(files.len());
             let mut cursor_ms = 0u64;
             let mut all_downloaded = true;
-            let empty_map = serde_json::Map::new();
 
-            for (i, (file, probe)) in files.iter().zip(probed.iter()).enumerate() {
+            for (i, (file, meta)) in files.iter().zip(probed.iter()).enumerate() {
                 if !cache_dir.join(&file.id).exists() {
                     all_downloaded = false;
                 }
                 let size_bytes = file.size.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
                 fingerprints.push((file.name.clone(), size_bytes));
 
-                let tags = probe
-                    .as_ref()
-                    .and_then(|v| v.get("format"))
-                    .and_then(|f| f.get("tags"))
-                    .and_then(|t| t.as_object())
-                    .unwrap_or(&empty_map);
                 if i == 0 {
-                    if let Some(alb) = tag_get(tags, &["album"]) {
-                        title = alb;
+                    if let Some(ref alb) = meta.album {
+                        title = alb.clone();
                     }
-                    author = tag_get(tags, &["album_artist", "artist", "author"]);
-                    series = tag_get(tags, &["series", "grouping"]);
+                    author = meta.best_author();
+                    series = meta.series.clone();
                 }
-                let dur_sec = probe
-                    .as_ref()
-                    .and_then(|v| v.get("format"))
-                    .and_then(|f| f.get("duration"))
-                    .and_then(|d| d.as_str())
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .unwrap_or(600.0);
-                let dur_ms = ((dur_sec * 1000.0).round() as u64).max(1000);
-                let ch_name =
-                    tag_get(tags, &["title"]).unwrap_or_else(|| clean_stem(Path::new(&file.name)));
+                let dur_ms = if meta.duration_ms > 0 {
+                    meta.duration_ms.max(1000)
+                } else {
+                    600_000
+                };
+                let ch_name = meta
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| clean_stem(Path::new(&file.name)));
 
                 chapters.push(Chapter {
                     id: format!("{}-ch-{}", id, i),
@@ -851,7 +875,7 @@ fn build_drive_book(
             }
 
             let sync_key = compute_sync_key(&fingerprints);
-            let first_file_id = files.first().map(|f| f.id.as_str());
+            let first_file_id = files.first().map(|f| f.id.as_str()).unwrap_or(&id);
             let cover_url = cover
                 .and_then(|c| {
                     let ext = Path::new(&c.name)
@@ -861,7 +885,16 @@ fn build_drive_book(
                     download_cover_blocking(&c.id, ext, token, covers_dir)
                 })
                 .or_else(|| {
-                    first_file_id.and_then(|fid| extract_gdrive_embedded_cover(fid, token, covers_dir))
+                    probed
+                        .iter()
+                        .find_map(|m| m.cover.as_ref())
+                        .and_then(|c| {
+                            audio_meta::save_cover_bytes(
+                                c,
+                                &format!("gdrive-emb-{}", first_file_id),
+                                covers_dir,
+                            )
+                        })
                 })
                 .as_deref()
                 .map(crate::encode_media_url);

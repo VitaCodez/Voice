@@ -1,3 +1,4 @@
+mod audio_meta;
 mod gdrive;
 mod sync;
 
@@ -9,7 +10,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use sync::{
     compute_sync_key, load_or_create_device_id, read_local_sync_files, write_local_sync_file,
@@ -19,12 +19,6 @@ use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
-
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub const AUDIO_EXTS: &[&str] = &[
     "mp3", "m4b", "m4a", "ogg", "opus", "flac", "wav", "aac", "webm",
@@ -229,85 +223,6 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     ai.count().cmp(&bi.count())
 }
 
-pub fn run_hidden(bin: &str, args: &[&str]) -> Option<std::process::Output> {
-    let mut cmd = Command::new(bin);
-    cmd.args(args);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.output().ok()
-}
-
-fn probe_audio(file: &Path) -> Option<Value> {
-    let f = file.to_string_lossy();
-    let out = run_hidden(
-        "ffprobe",
-        &[
-            "-v",
-            "quiet",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_chapters",
-            &f,
-        ],
-    )?;
-    if !out.status.success() {
-        return None;
-    }
-    serde_json::from_slice(&out.stdout).ok()
-}
-
-pub fn tag_get(tags: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
-    for want in keys {
-        for (k, v) in tags {
-            if k.eq_ignore_ascii_case(want) {
-                if let Some(s) = v.as_str() {
-                    let t = s.trim();
-                    if !t.is_empty() {
-                        return Some(t.to_string());
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-fn extract_embedded_cover(file: &Path, book_id: &str, covers_dir: &Path) -> Option<PathBuf> {
-    let _ = fs::create_dir_all(covers_dir);
-    let out_path = covers_dir.join(format!("{}.jpg", book_id));
-    if out_path.exists() && fs::metadata(&out_path).map(|m| m.len() > 200).unwrap_or(false) {
-        return Some(out_path);
-    }
-    let f = file.to_string_lossy();
-    let o = out_path.to_string_lossy();
-    let res = run_hidden(
-        "ffmpeg",
-        &[
-            "-y",
-            "-v",
-            "quiet",
-            "-i",
-            &f,
-            "-an",
-            "-vcodec",
-            "mjpeg",
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=512:-1",
-            &o,
-        ],
-    );
-    if res.map(|r| r.status.success()).unwrap_or(false)
-        && fs::metadata(&out_path).map(|m| m.len() > 200).unwrap_or(false)
-    {
-        return Some(out_path);
-    }
-    let _ = fs::remove_file(&out_path);
-    None
-}
-
 fn find_folder_cover(dir: &Path) -> Option<PathBuf> {
     let entries: Vec<PathBuf> = fs::read_dir(dir)
         .ok()?
@@ -334,27 +249,16 @@ fn find_folder_cover(dir: &Path) -> Option<PathBuf> {
 }
 
 fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) -> Book {
-    let probe = probe_audio(file);
-    let empty_map = serde_json::Map::new();
-    let tags = probe
-        .as_ref()
-        .and_then(|v| v.get("format"))
-        .and_then(|f| f.get("tags"))
-        .and_then(|t| t.as_object())
-        .unwrap_or(&empty_map);
+    let meta = audio_meta::probe_local_file(file);
+    let duration_ms = if meta.duration_ms > 0 {
+        meta.duration_ms.max(1000)
+    } else {
+        60_000
+    };
 
-    let duration_sec = probe
-        .as_ref()
-        .and_then(|v| v.get("format"))
-        .and_then(|f| f.get("duration"))
-        .and_then(|d| d.as_str())
-        .and_then(|s| s.parse::<f64>().ok())
-        .unwrap_or(60.0);
-    let duration_ms = ((duration_sec * 1000.0).round() as u64).max(1000);
-
-    let title = tag_get(tags, &["album", "title"]).unwrap_or_else(|| clean_stem(file));
-    let author = tag_get(tags, &["artist", "album_artist", "composer", "author"]);
-    let series = tag_get(tags, &["series", "grouping"]);
+    let title = meta.best_book_title(clean_stem(file));
+    let author = meta.best_author();
+    let series = meta.series.clone();
     let id = format!("local-{}", fnv1a_hex(&file.to_string_lossy()));
     let media_url = encode_media_url(file);
 
@@ -363,39 +267,19 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
     let sync_key = compute_sync_key(&[(file_name, file_size)]);
 
     let mut chapters = Vec::new();
-    if let Some(arr) = probe
-        .as_ref()
-        .and_then(|v| v.get("chapters"))
-        .and_then(|c| c.as_array())
-    {
-        for (idx, ch) in arr.iter().enumerate() {
-            let start_s = ch
-                .get("start_time")
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(0.0);
-            let end_s = ch
-                .get("end_time")
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(duration_sec);
-            let start_ms = (start_s.max(0.0) * 1000.0).round() as u64;
-            let end_ms = ((end_s.max(0.0) * 1000.0).round() as u64).max(start_ms + 500);
-            let ch_tags = ch.get("tags").and_then(|t| t.as_object());
-            let name = ch_tags
-                .and_then(|m| tag_get(m, &["title"]))
-                .unwrap_or_else(|| format!("Chapter {}", idx + 1));
-            chapters.push(Chapter {
-                id: format!("{}-ch-{}", id, idx),
-                name,
-                start_ms,
-                duration_ms: end_ms.saturating_sub(start_ms).max(500),
-                file_url: media_url.clone(),
-                file_offset_ms: start_ms,
-                file_index: 0,
-                remote_file_id: None,
-            });
-        }
+    for (idx, ch) in meta.chapters.iter().enumerate() {
+        let start_ms = ch.start_ms;
+        let end_ms = ch.end_ms.max(start_ms + 500);
+        chapters.push(Chapter {
+            id: format!("{}-ch-{}", id, idx),
+            name: ch.title.clone(),
+            start_ms,
+            duration_ms: end_ms.saturating_sub(start_ms).max(500),
+            file_url: media_url.clone(),
+            file_offset_ms: start_ms,
+            file_index: 0,
+            remote_file_id: None,
+        });
     }
 
     if chapters.is_empty() {
@@ -411,7 +295,10 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
         });
     }
 
-    let cover = extract_embedded_cover(file, &id, covers_dir)
+    let cover = meta
+        .cover
+        .as_ref()
+        .and_then(|c| audio_meta::save_cover_bytes(c, &id, covers_dir))
         .or_else(|| file.parent().and_then(find_folder_cover));
 
     Book {
@@ -452,12 +339,15 @@ fn build_multi_file_book(
 
     let id = format!("local-{}", fnv1a_hex(&dir.to_string_lossy()));
 
-    let probed: Vec<Option<Value>> = std::thread::scope(|s| {
+    let probed: Vec<audio_meta::AudioFileMeta> = std::thread::scope(|s| {
         let handles: Vec<_> = sorted
             .iter()
-            .map(|f| s.spawn(move || probe_audio(f)))
+            .map(|f| s.spawn(move || audio_meta::probe_local_file(f)))
             .collect();
-        handles.into_iter().map(|h| h.join().ok().flatten()).collect()
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
     });
 
     let mut book_title = dir
@@ -471,36 +361,25 @@ fn build_multi_file_book(
     let mut fingerprints = Vec::with_capacity(sorted.len());
     let mut cursor_ms: u64 = 0;
 
-    let empty_map = serde_json::Map::new();
-    for (i, (file, probe)) in sorted.iter().zip(probed.iter()).enumerate() {
+    for (i, (file, meta)) in sorted.iter().zip(probed.iter()).enumerate() {
         let fname = file.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
         let fsize = fs::metadata(file).map(|m| m.len()).unwrap_or(0);
         fingerprints.push((fname, fsize));
 
-        let tags = probe
-            .as_ref()
-            .and_then(|v| v.get("format"))
-            .and_then(|f| f.get("tags"))
-            .and_then(|t| t.as_object())
-            .unwrap_or(&empty_map);
-
         if i == 0 {
-            if let Some(alb) = tag_get(tags, &["album"]) {
-                book_title = alb;
+            if let Some(ref alb) = meta.album {
+                book_title = alb.clone();
             }
-            author = tag_get(tags, &["album_artist", "artist", "author"]);
-            series = tag_get(tags, &["series", "grouping"]);
+            author = meta.best_author();
+            series = meta.series.clone();
         }
 
-        let dur_sec = probe
-            .as_ref()
-            .and_then(|v| v.get("format"))
-            .and_then(|f| f.get("duration"))
-            .and_then(|d| d.as_str())
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or(60.0);
-        let dur_ms = ((dur_sec * 1000.0).round() as u64).max(1000);
-        let ch_name = tag_get(tags, &["title"]).unwrap_or_else(|| clean_stem(file));
+        let dur_ms = if meta.duration_ms > 0 {
+            meta.duration_ms.max(1000)
+        } else {
+            60_000
+        };
+        let ch_name = meta.title.clone().unwrap_or_else(|| clean_stem(file));
 
         chapters.push(Chapter {
             id: format!("{}-ch-{}", id, i),
@@ -516,8 +395,12 @@ fn build_multi_file_book(
     }
 
     let sync_key = compute_sync_key(&fingerprints);
-    let cover = find_folder_cover(dir)
-        .or_else(|| sorted.first().and_then(|f| extract_embedded_cover(f, &id, covers_dir)));
+    let cover = find_folder_cover(dir).or_else(|| {
+        probed
+            .iter()
+            .find_map(|m| m.cover.as_ref())
+            .and_then(|c| audio_meta::save_cover_bytes(c, &id, covers_dir))
+    });
 
     Book {
         id,
