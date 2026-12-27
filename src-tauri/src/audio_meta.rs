@@ -1,3 +1,7 @@
+//! Pure-Rust audiobook metadata, chapter (`M4B` QuickTime `chap` / Nero `chpl`,
+//! `ID3v2 CHAP`, Vorbis `CHAPTERxxx`), embedded cover, and exact MPEG frame-count
+//! duration parser.
+
 use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::flac::FlacFile;

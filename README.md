@@ -1,6 +1,10 @@
 # Voice Desktop
 
-A fast, lightweight, native **Tauri 2 + Rust** rewrite of [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice) adapted for PC (Spotify-desktop-style sidebar, persistent bottom player bar, collapsible chapters/bookmarks inspector, and full-screen cover-themed Aurora player), powered by **Bend 2** with **28 formal mathematical proofs** (`LAWS.bend` + `PROOF.bend`) and **parallel divide-and-conquer core algorithms**.
+A fast, lightweight, standalone **Tauri 2 + Rust** Windows desktop port of [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice) adapted for PC (Spotify-desktop-style sidebar, persistent bottom player bar, collapsible chapters/bookmarks inspector, and full-screen cover-themed Aurora player), powered by **Bend 2** with **28 formal mathematical proofs** (`LAWS.bend` + `PROOF.bend`) and **parallel divide-and-conquer core algorithms**.
+
+## Download
+
+Grab the latest standalone Windows executable (~7 MB, zero external dependencies) from [Releases](https://github.com/VitaCodez/Voice/releases/latest).
 
 ## Architecture
 
