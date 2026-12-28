@@ -8,7 +8,7 @@ import {
   Play,
   Trash2,
 } from "lucide-react";
-import { VoiceEngine, formatLeftLabel, formatTime } from "../bend/engine";
+import { VoiceEngine, formatLeftLabel, formatTime } from "../core/engine";
 import { BookBar } from "../components/BookBar";
 import {
   BookmarkBadge,
@@ -48,7 +48,7 @@ function formatClock(ts: number): string {
 /**
  * Faithful desktop recreation of Voice Screenshots 4 & 5:
  * - Segmented pill switcher: Bookmarks (count) | History
- * - Interactive BookBar with 2-row Bend-lifted category pins & live position marker
+ * - Interactive BookBar with 2-row lifted category pins & live position marker
  * - Category filter chips (All, Notes, Favorites, Quotes, Revisit)
  * - Chapter-grouped bookmark cards + highlighted "You are here" live marker + "Save this moment" button
  * - Vertical Listening History timeline grouped by Today / Yesterday / Earlier with clickable Ch. X · MM:SS pills

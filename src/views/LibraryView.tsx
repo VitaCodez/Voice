@@ -11,7 +11,7 @@ import {
   Upload,
   User,
 } from "lucide-react";
-import { VoiceEngine, formatLeftLabel, formatTime } from "../bend/engine";
+import { VoiceEngine, formatLeftLabel, formatTime } from "../core/engine";
 import {
   NowPlayingBars,
   PATH_COOKIE_9,
@@ -121,8 +121,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     );
   }, [books, showHidden, q]);
 
-  // Parallel Bend library summary
-  const summary = useMemo(() => VoiceEngine.summarizeLibraryParallel(books), [books]);
+  const summary = useMemo(() => VoiceEngine.summarizeLibrary(books), [books]);
 
   // Hero "Continue listening" book: active book if visible, otherwise most recently played Current book
   const heroBook = useMemo(() => {
@@ -133,8 +132,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const active = candidates.find((b) => b.id === activeBookId);
     if (active) return active;
     if (candidates.length === 0) return null;
-    // Sort by lastPlayedAt descending using Bend's parallel divide-and-conquer merge sort!
-    const sorted = VoiceEngine.sortByScoreDescParallel(candidates, (b) =>
+    const sorted = VoiceEngine.sortByScoreDesc(candidates, (b) =>
       Math.floor(b.lastPlayedAt / 1000),
     );
     return sorted[0] ?? null;
@@ -152,14 +150,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       const cat = VoiceEngine.classifyCategory(b.positionMs, b.durationMs);
       map[cat].push(b);
     }
-    // Sort each category by recency via Bend's parallel merge sort
-    map.Current = VoiceEngine.sortByScoreDescParallel(map.Current, (b) =>
+    // Sort each category by recency
+    map.Current = VoiceEngine.sortByScoreDesc(map.Current, (b) =>
       Math.floor(b.lastPlayedAt / 1000),
     );
-    map.NotStarted = VoiceEngine.sortByScoreDescParallel(map.NotStarted, (b) =>
+    map.NotStarted = VoiceEngine.sortByScoreDesc(map.NotStarted, (b) =>
       Math.floor(b.addedAt / 1000),
     );
-    map.Finished = VoiceEngine.sortByScoreDescParallel(map.Finished, (b) =>
+    map.Finished = VoiceEngine.sortByScoreDesc(map.Finished, (b) =>
       Math.floor(b.lastPlayedAt / 1000),
     );
     return map;

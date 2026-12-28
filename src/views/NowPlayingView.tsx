@@ -16,7 +16,7 @@ import {
   SkipForward,
   Volume2,
 } from "lucide-react";
-import { VoiceEngine, formatLeftLabel, formatTime } from "../bend/engine";
+import { VoiceEngine, formatLeftLabel, formatTime } from "../core/engine";
 import { AuroraBackground } from "../components/AuroraBackground";
 import { BookBar } from "../components/BookBar";
 import { PATH_SOFT_BURST, PlayButton } from "../components/ExpressiveShapes";

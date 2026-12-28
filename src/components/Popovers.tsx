@@ -12,7 +12,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { VoiceEngine, formatTime } from "../bend/engine";
+import { VoiceEngine, formatTime } from "../core/engine";
 import { BookmarkBadge, bookmarkShapeInfo } from "./ExpressiveShapes";
 import type { Book, BookmarkKind, SleepTimerMode } from "../types";
 

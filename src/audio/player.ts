@@ -1,4 +1,4 @@
-import { VoiceEngine } from "../bend/engine";
+import { VoiceEngine } from "../core/engine";
 import type { Book, Chapter } from "../types";
 
 export interface PlaybackCallbacks {
@@ -360,10 +360,10 @@ export class VoiceAudioEngine {
         return;
       }
 
-      // Real-time parallel Bend audio energy & Trim Silence analysis
+      // Real-time audio energy & Trim Silence analysis
       if (this.analyser && !this.isLoadingSource) {
         this.analyser.getByteTimeDomainData(this.sampleBuf);
-        const analysis = VoiceEngine.analyzeAudioEnergyParallel(this.sampleBuf, 14);
+        const analysis = VoiceEngine.analyzeAudioEnergy(this.sampleBuf, 14);
         const normLevel = Math.min(1, analysis.peak / 420);
         if (this.skipSilence) {
           if (analysis.isSilent && !this.skippingNow) {

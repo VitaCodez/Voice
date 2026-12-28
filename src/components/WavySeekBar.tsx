@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Undo2 } from "lucide-react";
-import { VoiceEngine, formatTime } from "../bend/engine";
+import { VoiceEngine, formatTime } from "../core/engine";
 import type { JumpBackState, M3Palette } from "../types";
 
 interface WavySeekBarProps {
@@ -18,7 +18,7 @@ interface WavySeekBarProps {
 
 /**
  * Faithful port of Voice's WavySeekBar (SeekSection.kt + ProgressWave.kt):
- * - Animated sine wave on played track when playing (sampled via Bend's parallel wave generator)
+ * - Animated sine wave on played track when playing
  * - Smoothly flattens when paused or scrubbing
  * - Rounded vertical pill thumb that grows taller & thinner during drag + floating time bubble
  * - Clickable remaining/length toggle + signature Jump-Back pill ("Back to MM:SS")
@@ -106,7 +106,7 @@ export const WavySeekBar: React.FC<WavySeekBarProps> = ({
         if (activeEnd > inset) {
           const maxAmp = (st.compact ? 2.4 : 3.4) * ampRef.current;
           const activeLen = activeEnd - inset;
-          const pts = VoiceEngine.generateWavePointsParallel(
+          const pts = VoiceEngine.generateWavePoints(
             phaseRef.current,
             maxAmp,
             st.compact ? 32 : 42,

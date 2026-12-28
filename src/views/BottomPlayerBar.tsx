@@ -13,7 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { VoiceEngine, formatTime } from "../bend/engine";
+import { VoiceEngine, formatTime } from "../core/engine";
 import { PlayButton } from "../components/ExpressiveShapes";
 import { WavySeekBar } from "../components/WavySeekBar";
 import type { Book, M3Palette, SleepTimerMode } from "../types";

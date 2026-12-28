@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
-import { VoiceEngine } from "../bend/engine";
+import { VoiceEngine } from "../core/engine";
 import type { M3Palette } from "../types";
 
 interface AuroraBackgroundProps {
@@ -22,8 +22,8 @@ function hexToRgba(hex: string, alpha: number): string {
 /**
  * Faithful port of Voice's AuroraBackground.kt:
  * - 3 slowly drifting radial gradient blobs (primaryContainer, tertiaryContainer, secondaryContainer)
- * - 36 deterministic 4-point twinkling sparkle stars generated in parallel by Bend 2
- *   (`VoiceEngine.generateAuroraStarsParallel()`), smoothly fading in when Sleep Timer is active.
+ * - 36 deterministic 4-point twinkling sparkle stars (`VoiceEngine.generateAuroraStars()`),
+ *   smoothly fading in when Sleep Timer is active.
  */
 export const AuroraBackground: React.FC<AuroraBackgroundProps> = ({
   palette,
@@ -34,7 +34,7 @@ export const AuroraBackground: React.FC<AuroraBackgroundProps> = ({
   className = "",
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stars = useMemo(() => VoiceEngine.generateAuroraStarsParallel(), []);
+  const stars = useMemo(() => VoiceEngine.generateAuroraStars(), []);
   const timeRef = useRef(0);
   const starAlphaRef = useRef(showStars ? 1 : 0);
   const propsRef = useRef({ palette, dark, pureBlack, running, showStars });

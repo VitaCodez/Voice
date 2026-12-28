@@ -772,7 +772,7 @@ fn build_drive_book(
                 });
             }
 
-            let cover_url = cover
+            let cover_path = cover
                 .and_then(|c| {
                     let ext = Path::new(&c.name)
                         .extension()
@@ -784,9 +784,11 @@ fn build_drive_book(
                     meta.cover.as_ref().and_then(|c| {
                         audio_meta::save_cover_bytes(c, &format!("gdrive-emb-{}", file.id), covers_dir)
                     })
-                })
+                });
+            let cover_seed = cover_path
                 .as_deref()
-                .map(crate::encode_media_url);
+                .and_then(crate::engine::extract_cover_seed_from_file);
+            let cover_url = cover_path.as_deref().map(crate::encode_media_url);
 
             Book {
                 id,
@@ -795,6 +797,7 @@ fn build_drive_book(
                 author,
                 series,
                 cover_url,
+                cover_seed,
                 duration_ms,
                 position_ms: 0,
                 playback_speed: 1.0,
@@ -876,7 +879,7 @@ fn build_drive_book(
 
             let sync_key = compute_sync_key(&fingerprints);
             let first_file_id = files.first().map(|f| f.id.as_str()).unwrap_or(&id);
-            let cover_url = cover
+            let cover_path = cover
                 .and_then(|c| {
                     let ext = Path::new(&c.name)
                         .extension()
@@ -895,9 +898,11 @@ fn build_drive_book(
                                 covers_dir,
                             )
                         })
-                })
+                });
+            let cover_seed = cover_path
                 .as_deref()
-                .map(crate::encode_media_url);
+                .and_then(crate::engine::extract_cover_seed_from_file);
+            let cover_url = cover_path.as_deref().map(crate::encode_media_url);
 
             Book {
                 id,
@@ -906,6 +911,7 @@ fn build_drive_book(
                 author,
                 series,
                 cover_url,
+                cover_seed,
                 duration_ms: cursor_ms.max(1000),
                 position_ms: 0,
                 playback_speed: 1.0,

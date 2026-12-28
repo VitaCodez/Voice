@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import { BookCheck, BookOpen, Clock, Headphones } from "lucide-react";
-import { VoiceEngine, formatTime } from "../bend/engine";
+import { VoiceEngine, formatTime } from "../core/engine";
 import { PATH_COOKIE_12, PATH_COOKIE_9, ShapedIcon } from "../components/ExpressiveShapes";
 import type { Book } from "../types";
 
@@ -17,14 +17,13 @@ export const StatsView: React.FC<StatsViewProps> = ({
   weeklyMinutes,
   onOpenBook,
 }) => {
-  // Parallel Bend library aggregation!
-  const summary = useMemo(() => VoiceEngine.summarizeLibraryParallel(books), [books]);
+  const summary = useMemo(() => VoiceEngine.summarizeLibrary(books), [books]);
   const maxDay = Math.max(30, ...weeklyMinutes);
   const weekTotal = weeklyMinutes.reduce((a, b) => a + b, 0);
 
   const sortedByListened = useMemo(
     () =>
-      VoiceEngine.sortByScoreDescParallel(
+      VoiceEngine.sortByScoreDesc(
         books.filter((b) => !b.hidden),
         (b) => Math.floor(b.positionMs / 1000),
       ),

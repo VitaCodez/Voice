@@ -22,11 +22,10 @@ import {
   VoiceEngine,
   extractCoverSeedFromUrl,
   formatTime,
-} from "./bend/engine";
+} from "./core/engine";
 import { WindowControls } from "./components/WindowControls";
 import { createInitialDemoState, DEFAULT_SETTINGS } from "./data/demoLibrary";
 import { DesktopBridge } from "./desktop/bridge";
-import { buildOwnSyncFile, mergeRemoteSyncFiles } from "./sync/manager";
 import {
   AudioOptionsModal,
   EditBookModal,
@@ -138,7 +137,7 @@ export const App: React.FC = () => {
   const [showSaveBmModal, setShowSaveBmModal] = useState(false);
   const [editingBook, setEditingBook] = useState<Book | null>(null);
 
-  // Cover seeds extracted in parallel via Bend 2
+  // Cover dominant seed colors (extracted natively in Rust)
   const [coverSeeds, setCoverSeeds] = useState<Record<string, RgbColor>>({});
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -240,7 +239,7 @@ export const App: React.FC = () => {
     [books, activeBookId],
   );
 
-  // Extract cover seed colors in parallel via Bend's ColorTree for active + hero covers
+  // Extract cover seed colors for active + hero covers (preferring native Rust seeds on Book)
   const heroCandidate = useMemo(() => {
     const currents = books.filter(
       (b) => !b.hidden && VoiceEngine.classifyCategory(b.positionMs, b.durationMs) === "Current",
@@ -248,24 +247,27 @@ export const App: React.FC = () => {
     const active = currents.find((b) => b.id === activeBookId);
     if (active) return active;
     if (currents.length === 0) return null;
-    return VoiceEngine.sortByScoreDescParallel(currents, (b) => Math.floor(b.lastPlayedAt / 1000))[0] ?? null;
+    return VoiceEngine.sortByScoreDesc(currents, (b) => Math.floor(b.lastPlayedAt / 1000))[0] ?? null;
   }, [books, activeBookId]);
 
   useEffect(() => {
-    const urls = new Set<string>();
-    if (activeBook?.coverUrl) urls.add(activeBook.coverUrl);
-    if (heroCandidate?.coverUrl) urls.add(heroCandidate.coverUrl);
-    for (const url of urls) {
+    const targets = [activeBook, heroCandidate].filter((b): b is Book => Boolean(b?.coverUrl));
+    for (const b of targets) {
+      const url = b.coverUrl!;
       if (coverSeeds[url]) continue;
+      if (b.coverSeed) {
+        setCoverSeeds((prev) => (prev[url] ? prev : { ...prev, [url]: b.coverSeed! }));
+        continue;
+      }
       extractCoverSeedFromUrl(url).then((seed) => {
         if (seed) {
           setCoverSeeds((prev) => (prev[url] ? prev : { ...prev, [url]: seed }));
         }
       });
     }
-  }, [activeBook?.coverUrl, heroCandidate?.coverUrl, coverSeeds]);
+  }, [activeBook, heroCandidate, coverSeeds]);
 
-  // Resolve Theme Mode + Material 3 Palettes via Bend 2!
+  // Resolve Theme Mode + Material 3 Palettes
   const sysDark = useSystemDark();
   const baseDark =
     settings.themeMode === "Dark" || (settings.themeMode === "FollowSystem" && sysDark);
@@ -382,7 +384,7 @@ export const App: React.FC = () => {
     audioRef.current?.setMasterVolume(settings.masterVolume);
   }, [settings.masterVolume]);
 
-  // Sleep Timer 250ms tick (driven by Bend's proven sleep_tick_state & sleep_fade_gain_permille!)
+  // Sleep Timer 250ms tick with final-30s fade-out curve
   useEffect(() => {
     if (!playing || sleepTimer.type !== "timed") {
       audioRef.current?.setSleepFade(1.0);
@@ -429,96 +431,32 @@ export const App: React.FC = () => {
     return () => clearTimeout(t);
   }, [jumpBack]);
 
-  // --- Cross-Device `.voice/sync-<device>.json` Sync (Local Folders & Google Drive) ---
+  // --- Native Rust Cross-Device `.voice/sync-<device>.json` Sync (Local Folders & Google Drive) ---
 
   const syncAllSources = useCallback(
     async (silent = false) => {
       if (!DesktopBridge.isDesktop()) return;
-      const ownFilename = `sync-${deviceIdRef.current}.json`;
-      let curBooks = booksRef.current;
-      let curBookmarks = bookmarksRef.current;
-      let curDeleted = deletedBookmarksRef.current;
-      let totalBookUpdates = 0;
-      let totalBmUpdates = 0;
-
       setSyncing(true);
       try {
-        // 1. Sync every local folder (Google Drive for Desktop / OneDrive / Syncthing / Voice Android)
-        if (settingsRef.current.folderSyncEnabled) {
-          for (const folder of foldersRef.current) {
-            try {
-              const allFiles = await DesktopBridge.folderSyncRead(folder);
-              const matcher = (b: Book) => b.folderPath === folder;
-              const merged = mergeRemoteSyncFiles(
-                curBooks,
-                curBookmarks,
-                curDeleted,
-                allFiles,
-                ownFilename,
-                matcher,
-              );
-              curBooks = merged.books;
-              curBookmarks = merged.bookmarks;
-              curDeleted = merged.deletedBookmarks;
-              totalBookUpdates += merged.updatedBooksCount;
-              totalBmUpdates += merged.updatedBookmarksCount;
+        const merged = await DesktopBridge.syncAllSources({
+          books: booksRef.current,
+          bookmarks: bookmarksRef.current,
+          deletedBookmarks: deletedBookmarksRef.current,
+          folders: foldersRef.current,
+          folderSyncEnabled: settingsRef.current.folderSyncEnabled,
+          gdriveFolderId: gdriveAuthRef.current?.folderId ?? null,
+        });
 
-              const ownOut = buildOwnSyncFile(
-                curBooks,
-                curBookmarks,
-                curDeleted,
-                allFiles[ownFilename],
-                matcher,
-              );
-              if (Object.keys(ownOut.books).length > 0) {
-                await DesktopBridge.folderSyncWrite(folder, ownOut);
-              }
-            } catch {}
-          }
-        }
-
-        // 2. Sync connected Google Drive folder directly via Drive API
-        const gd = gdriveAuthRef.current;
-        if (gd?.folderId) {
-          const driveKey = `gdrive:${gd.folderId}`;
-          const matcher = (b: Book) => b.folderPath === driveKey;
-          const allFiles = await DesktopBridge.gdriveSyncRead(gd.folderId);
-          const merged = mergeRemoteSyncFiles(
-            curBooks,
-            curBookmarks,
-            curDeleted,
-            allFiles,
-            ownFilename,
-            matcher,
-          );
-          curBooks = merged.books;
-          curBookmarks = merged.bookmarks;
-          curDeleted = merged.deletedBookmarks;
-          totalBookUpdates += merged.updatedBooksCount;
-          totalBmUpdates += merged.updatedBookmarksCount;
-
-          const ownOut = buildOwnSyncFile(
-            curBooks,
-            curBookmarks,
-            curDeleted,
-            allFiles[ownFilename],
-            matcher,
-          );
-          if (Object.keys(ownOut.books).length > 0) {
-            await DesktopBridge.gdriveSyncWrite(gd.folderId, ownOut);
-          }
-        }
-
-        if (totalBookUpdates > 0 || totalBmUpdates > 0) {
-          setBooks(curBooks);
-          setBookmarks(curBookmarks);
-          setDeletedBookmarks(curDeleted);
+        if (merged.updatedBooksCount > 0 || merged.updatedBookmarksCount > 0) {
+          setBooks(merged.books);
+          setBookmarks(merged.bookmarks);
+          setDeletedBookmarks(merged.deletedBookmarks);
         }
         setLastSyncAt(Date.now());
         if (!silent) {
-          if (totalBookUpdates > 0 || totalBmUpdates > 0) {
+          if (merged.updatedBooksCount > 0 || merged.updatedBookmarksCount > 0) {
             showToast(
-              `Synced ${totalBookUpdates} book${totalBookUpdates === 1 ? "" : "s"} & ${totalBmUpdates} bookmark${totalBmUpdates === 1 ? "" : "s"}`,
+              `Synced ${merged.updatedBooksCount} book${merged.updatedBooksCount === 1 ? "" : "s"} & ${merged.updatedBookmarksCount} bookmark${merged.updatedBookmarksCount === 1 ? "" : "s"}`,
             );
           } else {
             showToast("Progress and bookmarks are up to date");
@@ -545,7 +483,7 @@ export const App: React.FC = () => {
     }
   }, [hydrated, folders.length, gdriveAuth?.folderId, syncAllSources]);
 
-  // --- Playback Actions (all position math routed through Bend 2!) ---
+  // --- Playback Actions ---
 
   const togglePlayForBook = useCallback(
     (targetBook: Book) => {
@@ -1023,7 +961,7 @@ export const App: React.FC = () => {
   // Sidebar "Currently reading" shelf
   const sidebarCurrentBooks = useMemo(
     () =>
-      VoiceEngine.sortByScoreDescParallel(
+      VoiceEngine.sortByScoreDesc(
         books.filter(
           (b) => !b.hidden && VoiceEngine.classifyCategory(b.positionMs, b.durationMs) === "Current",
         ),

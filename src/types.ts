@@ -44,6 +44,7 @@ export interface Book {
   author: string | null;
   series: string | null;
   coverUrl: string | null;
+  coverSeed?: RgbColor | null;
   durationMs: number;
   positionMs: number;
   playbackSpeed: number;

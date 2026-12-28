@@ -1,17 +1,14 @@
 {
   "name": "voice-desktop",
   "version": "1.0.0",
-  "description": "Voice Audiobook Player for Desktop — native Tauri 2 + Rust shell powered by Bend 2 with formal proofs and parallel core algorithms",
+  "description": "Voice Audiobook Player for Desktop — lightweight native Tauri 2 + Rust audiobook player",
   "scripts": {
-    "bend:prove": "node scripts/run-bend.mjs prove",
-    "bend:build": "node scripts/run-bend.mjs build",
-    "bend:c": "node scripts/run-bend.mjs emit-c",
-    "test:bend": "node scripts/test-bend.mjs",
-    "dev:web": "npm run bend:build && vite",
-    "build:web": "npm run bend:prove && npm run bend:build && vite build",
+    "dev:web": "vite",
+    "build:web": "vite build",
     "dev": "tauri dev",
     "build": "tauri build",
     "build:exe": "tauri build --no-bundle",
+    "test": "bun scripts/test-player.ts && cargo test --lib --manifest-path src-tauri/Cargo.toml",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -11,7 +11,7 @@ import {
   RotateCcw,
   RotateCw,
 } from "lucide-react";
-import { VoiceEngine } from "../bend/engine";
+import { VoiceEngine } from "../core/engine";
 import {
   PATH_COOKIE_12,
   PATH_COOKIE_9,
@@ -85,11 +85,11 @@ const MiniPlayerPreview: React.FC<{
 
 /**
  * Faithful desktop recreation of Voice Screenshot 7 (Settings.kt + AppearanceSection.kt):
- * - SettingsIsland rounded cards (Appearance in primaryContainer, Listening, Sleep Timer, Bend Proofs)
+ * - SettingsIsland rounded cards (Appearance in primaryContainer, Listening, Sleep Timer)
  * - 3 Theme preview tiles (Follow system diagonal split, Light, Dark)
  * - Pure black OLED toggle with Cookie12Sided badge
- * - 6 Circle↔Cookie9Sided morphing 3-tone color scheme swatches computed by Bend 2
- * - Skip Amount visual stepper (- / rewind-play-forward / +) clamped by Bend law
+ * - 6 Circle↔Cookie9Sided morphing 3-tone color scheme swatches
+ * - Skip Amount visual stepper (- / rewind-play-forward / +)
  */
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,

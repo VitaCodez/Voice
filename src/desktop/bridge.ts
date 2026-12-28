@@ -2,9 +2,11 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   Book,
+  Bookmark,
   DriveFolderItem,
   GoogleDriveAuth,
   PersistedVoiceState,
+  RgbColor,
   SyncFile,
 } from "../types";
 
@@ -54,6 +56,30 @@ export const DesktopBridge = {
       return;
     }
     await invoke("open_external", { targetUrl });
+  },
+
+  // --- Native Rust Cover Extraction & Cross-Device Sync ---
+
+  async extractCoverSeed(coverUrl: string): Promise<RgbColor | null> {
+    if (!isTauri()) return null;
+    return invoke<RgbColor | null>("extract_cover_seed", { coverUrl });
+  },
+
+  async syncAllSources(req: {
+    books: Book[];
+    bookmarks: Bookmark[];
+    deletedBookmarks: Record<string, number>;
+    folders: string[];
+    folderSyncEnabled: boolean;
+    gdriveFolderId?: string | null;
+  }): Promise<{
+    books: Book[];
+    bookmarks: Bookmark[];
+    deletedBookmarks: Record<string, number>;
+    updatedBooksCount: number;
+    updatedBookmarksCount: number;
+  }> {
+    return invoke("sync_all_sources", { req });
   },
 
   // --- Voice-compatible `.voice/sync-<device>.json` Folder Sync ---

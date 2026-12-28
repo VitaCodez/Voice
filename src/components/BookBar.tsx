@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { VoiceEngine } from "../bend/engine";
+import { VoiceEngine } from "../core/engine";
 import { bookmarkShapeInfo } from "./ExpressiveShapes";
 import type { BookmarkKind, Chapter } from "../types";
 
@@ -26,7 +26,7 @@ interface BookBarProps {
  * - Renders chapter-proportional segments across the book (up to 120 segments)
  * - Active chapter segment is 2x taller than other segments
  * - Optional current position dot with surface halo
- * - Floating expressive bookmark pins laid out in 2 collision-free rows via Bend's `VoiceEngine.pinLifts`!
+ * - Floating expressive bookmark pins laid out in 2 collision-free rows via `VoiceEngine.pinLifts`
  */
 export const BookBar: React.FC<BookBarProps> = ({
   chapters,
@@ -57,7 +57,7 @@ export const BookBar: React.FC<BookBarProps> = ({
     });
   }, [chapters, totalDur]);
 
-  // Compute 2-row lifted pin positions using Bend's formally typed pin_lifts algorithm!
+  // Compute 2-row lifted pin positions to avoid overlapping neighbors
   const laidOutPins = useMemo(() => {
     if (pins.length === 0) return [];
     const sorted = [...pins].sort((a, b) => a.positionFraction - b.positionFraction);

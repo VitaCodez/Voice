@@ -6,7 +6,7 @@ import {
   ListMusic,
   X,
 } from "lucide-react";
-import { VoiceEngine, formatTime } from "../bend/engine";
+import { VoiceEngine, formatTime } from "../core/engine";
 import {
   BookmarkBadge,
   NowPlayingBars,

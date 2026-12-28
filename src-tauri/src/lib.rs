@@ -1,7 +1,9 @@
 mod audio_meta;
+mod engine;
 mod gdrive;
 mod sync;
 
+use engine::RgbColor;
 use gdrive::{DriveFolderItem, GoogleDriveAuth};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
@@ -12,7 +14,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use sync::{
-    compute_sync_key, load_or_create_device_id, read_local_sync_files, write_local_sync_file,
+    build_own_sync_file, compute_sync_key, load_or_create_device_id, merge_remote_sync_files,
+    own_sync_filename, read_local_sync_files, write_local_sync_file, SyncAllReq, SyncAllRes,
     SyncFile,
 };
 use tauri::http::{header, Response, StatusCode};
@@ -63,6 +66,8 @@ pub struct Book {
     pub author: Option<String>,
     pub series: Option<String>,
     pub cover_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_seed: Option<RgbColor>,
     pub duration_ms: u64,
     pub position_ms: u64,
     pub playback_speed: f64,
@@ -300,6 +305,9 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
         .as_ref()
         .and_then(|c| audio_meta::save_cover_bytes(c, &id, covers_dir))
         .or_else(|| file.parent().and_then(find_folder_cover));
+    let cover_seed = cover
+        .as_deref()
+        .and_then(engine::extract_cover_seed_from_file);
 
     Book {
         id,
@@ -308,6 +316,7 @@ fn build_single_file_book(file: &Path, folder_root: &Path, covers_dir: &Path) ->
         author,
         series,
         cover_url: cover.as_deref().map(encode_media_url),
+        cover_seed,
         duration_ms,
         position_ms: 0,
         playback_speed: 1.0,
@@ -401,6 +410,9 @@ fn build_multi_file_book(
             .find_map(|m| m.cover.as_ref())
             .and_then(|c| audio_meta::save_cover_bytes(c, &id, covers_dir))
     });
+    let cover_seed = cover
+        .as_deref()
+        .and_then(engine::extract_cover_seed_from_file);
 
     Book {
         id,
@@ -409,6 +421,7 @@ fn build_multi_file_book(
         author,
         series,
         cover_url: cover.as_deref().map(encode_media_url),
+        cover_seed,
         duration_ms: cursor_ms.max(1000),
         position_ms: 0,
         playback_speed: 1.0,
@@ -785,6 +798,103 @@ fn open_external(app: AppHandle, target_url: String) -> Result<(), String> {
     }
 }
 
+// --- Native Rust Cover Seed Extraction & Full Cross-Device Sync Orchestrator ---
+
+#[tauri::command]
+async fn extract_cover_seed(cover_url: String) -> Option<RgbColor> {
+    let uri_path = cover_url
+        .strip_prefix("http://voice-media.localhost")
+        .or_else(|| cover_url.strip_prefix("voice-media://localhost"))?;
+    let path = decode_media_path(uri_path)?;
+    tokio::task::spawn_blocking(move || engine::extract_cover_seed_from_file(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tauri::command]
+async fn sync_all_sources(app: AppHandle, mut req: SyncAllReq) -> Result<SyncAllRes, String> {
+    let (base, _, _) = app_paths(&app);
+    let device_id = load_or_create_device_id(&base);
+    let own_fname = own_sync_filename(&device_id);
+    let mut total_books = 0usize;
+    let mut total_bms = 0usize;
+
+    // 1. Local synced folders (Google Drive for Desktop / OneDrive / Syncthing / Android Voice)
+    if req.folder_sync_enabled {
+        for folder in &req.folders {
+            let folder_path = PathBuf::from(folder);
+            let all_files = tokio::task::spawn_blocking({
+                let p = folder_path.clone();
+                move || read_local_sync_files(&p)
+            })
+            .await
+            .unwrap_or_default();
+
+            let (bu, bmu) = merge_remote_sync_files(
+                &mut req.books,
+                &mut req.bookmarks,
+                &mut req.deleted_bookmarks,
+                &all_files,
+                &own_fname,
+                |b| b.folder_path.as_deref() == Some(folder.as_str()),
+            );
+            total_books += bu;
+            total_bms += bmu;
+
+            let own_out = build_own_sync_file(
+                &req.books,
+                &req.bookmarks,
+                &req.deleted_bookmarks,
+                all_files.get(&own_fname),
+                |b| b.folder_path.as_deref() == Some(folder.as_str()),
+            );
+            if !own_out.books.is_empty() {
+                let did = device_id.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    write_local_sync_file(&folder_path, &did, &own_out)
+                })
+                .await;
+            }
+        }
+    }
+
+    // 2. Direct Google Drive folder sync
+    if let Some(ref gd_folder_id) = req.gdrive_folder_id {
+        let drive_key = format!("gdrive:{}", gd_folder_id);
+        let all_files = gdrive::read_gdrive_sync_files(&base, gd_folder_id).await?;
+        let (bu, bmu) = merge_remote_sync_files(
+            &mut req.books,
+            &mut req.bookmarks,
+            &mut req.deleted_bookmarks,
+            &all_files,
+            &own_fname,
+            |b| b.folder_path.as_deref() == Some(drive_key.as_str()),
+        );
+        total_books += bu;
+        total_bms += bmu;
+
+        let own_out = build_own_sync_file(
+            &req.books,
+            &req.bookmarks,
+            &req.deleted_bookmarks,
+            all_files.get(&own_fname),
+            |b| b.folder_path.as_deref() == Some(drive_key.as_str()),
+        );
+        if !own_out.books.is_empty() {
+            gdrive::write_gdrive_sync_file(&base, gd_folder_id, &device_id, &own_out).await?;
+        }
+    }
+
+    Ok(SyncAllRes {
+        books: req.books,
+        bookmarks: req.bookmarks,
+        deleted_bookmarks: req.deleted_bookmarks,
+        updated_books_count: total_books,
+        updated_bookmarks_count: total_bms,
+    })
+}
+
 // --- Local `.voice/sync-<device>.json` Folder Sync Commands ---
 
 #[tauri::command]
@@ -1064,6 +1174,7 @@ async fn abs_fetch_books(req: AbsFetchReq) -> Result<Vec<Book>, String> {
                     "{}/api/items/{}/cover?token={}",
                     req.server_url, item_id, encoded_token
                 )),
+                cover_seed: None,
                 duration_ms: dur_ms,
                 position_ms: 0,
                 playback_speed: 1.0,
@@ -1101,6 +1212,8 @@ pub fn run() {
             scan_folder,
             import_dropped_paths,
             open_external,
+            extract_cover_seed,
+            sync_all_sources,
             folder_sync_read,
             folder_sync_write,
             gdrive_get_status,

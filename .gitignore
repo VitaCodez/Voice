@@ -1,7 +1,5 @@
 node_modules/
 dist/
-build/
-src/generated/
 src-tauri/target/
 *.log
 .DS_Store
