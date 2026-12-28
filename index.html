@@ -9,6 +9,67 @@
     />
     <title>Voice</title>
     <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        width: 100%;
+        background-color: #f8f9ff;
+        color-scheme: light;
+      }
+      @media (prefers-color-scheme: dark) {
+        html, body, #root {
+          background-color: #10151f;
+          color-scheme: dark;
+        }
+      }
+    </style>
+    <script>
+      // Apply last saved theme synchronously before first paint to prevent any startup flash
+      (function () {
+        try {
+          var raw = localStorage.getItem("voice-theme-boot");
+          if (!raw) return;
+          var boot = JSON.parse(raw);
+          var root = document.documentElement;
+          var isDark =
+            boot.themeMode === "Dark" ||
+            (boot.themeMode === "FollowSystem" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          root.dataset.theme = isDark ? "dark" : "light";
+          root.style.colorScheme = isDark ? "dark" : "light";
+          var pal = isDark ? boot.darkPalette : boot.lightPalette;
+          if (pal && pal.surface) {
+            var map = {
+              "--m3-surface": pal.surface,
+              "--m3-surface-container": pal.surfaceContainer,
+              "--m3-surface-container-high": pal.surfaceContainerHigh,
+              "--m3-surface-container-highest": pal.surfaceContainerHighest,
+              "--m3-on-surface": pal.onSurface,
+              "--m3-on-surface-variant": pal.onSurfaceVariant,
+              "--m3-primary": pal.primary,
+              "--m3-on-primary": pal.onPrimary,
+              "--m3-primary-container": pal.primaryContainer,
+              "--m3-on-primary-container": pal.onPrimaryContainer,
+              "--m3-secondary": pal.secondary,
+              "--m3-secondary-container": pal.secondaryContainer,
+              "--m3-on-secondary-container": pal.onSecondaryContainer,
+              "--m3-tertiary": pal.tertiary,
+              "--m3-tertiary-container": pal.tertiaryContainer,
+              "--m3-on-tertiary-container": pal.onTertiaryContainer,
+              "--m3-outline": pal.outline,
+              "--m3-outline-variant": pal.outlineVariant,
+            };
+            for (var k in map) {
+              if (map[k]) root.style.setProperty(k, map[k]);
+            }
+            root.style.backgroundColor = pal.surface;
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

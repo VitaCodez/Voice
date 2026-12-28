@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { VoiceEngine } from "../core/engine";
 import type { M3Palette } from "../types";
 
@@ -39,6 +39,7 @@ export const AuroraBackground: React.FC<AuroraBackgroundProps> = ({
   const starAlphaRef = useRef(showStars ? 1 : 0);
   const propsRef = useRef({ palette, dark, pureBlack, running, showStars });
   propsRef.current = { palette, dark, pureBlack, running, showStars };
+  const drawNowRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -76,9 +77,7 @@ export const AuroraBackground: React.FC<AuroraBackgroundProps> = ({
       ctx.fill();
     };
 
-    const render = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
+    const paintFrame = (dt: number) => {
       const p = propsRef.current;
 
       if (p.running || p.showStars) {
@@ -144,13 +143,35 @@ export const AuroraBackground: React.FC<AuroraBackgroundProps> = ({
           }
         }
       }
+    };
 
+    drawNowRef.current = () => paintFrame(0);
+
+    const render = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      paintFrame(dt);
       raf = requestAnimationFrame(render);
     };
 
+    paintFrame(0);
     raf = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      drawNowRef.current = null;
+      cancelAnimationFrame(raf);
+    };
   }, [stars]);
 
-  return <canvas ref={canvasRef} className={`aurora-canvas ${className}`} />;
+  // Repaint canvas synchronously before browser paint whenever theme or palette flips
+  useLayoutEffect(() => {
+    drawNowRef.current?.();
+  }, [palette, dark, pureBlack]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className={`aurora-canvas ${className}`}
+      style={{ backgroundColor: palette.surface }}
+    />
+  );
 };

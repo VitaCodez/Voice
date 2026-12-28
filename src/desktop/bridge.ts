@@ -158,6 +158,16 @@ export const DesktopBridge = {
 
   // --- Window Controls ---
 
+  async showWindow(): Promise<void> {
+    if (!isTauri()) return;
+    await invoke("show_main_window");
+  },
+
+  async setWindowBackground(hex: string): Promise<void> {
+    if (!isTauri()) return;
+    await invoke("set_window_background", { hex });
+  },
+
   async minimizeWindow(): Promise<void> {
     if (!isTauri()) return;
     await getCurrentWindow().minimize();

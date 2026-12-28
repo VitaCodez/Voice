@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   Bookmark as BookmarkIcon,
@@ -61,6 +61,24 @@ import type {
 } from "./types";
 
 const STORAGE_KEY = "voice-desktop-state-v1";
+const THEME_BOOT_KEY = "voice-theme-boot";
+
+function loadBootSettings(fallback: VoiceSettings): VoiceSettings {
+  try {
+    const raw = localStorage.getItem(THEME_BOOT_KEY);
+    if (!raw) return fallback;
+    const boot = JSON.parse(raw);
+    return {
+      ...fallback,
+      themeMode: boot.themeMode ?? fallback.themeMode,
+      colorScheme: boot.colorScheme ?? fallback.colorScheme,
+      pureBlack: typeof boot.pureBlack === "boolean" ? boot.pureBlack : fallback.pureBlack,
+      coverColors: typeof boot.coverColors === "boolean" ? boot.coverColors : fallback.coverColors,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 function useSystemDark(): boolean {
   const [sysDark, setSysDark] = useState(
@@ -106,7 +124,7 @@ export const App: React.FC = () => {
   const [history, setHistory] = useState<HistoryEvent[]>(initial.history);
   const [folders, setFolders] = useState<string[]>(initial.folders);
   const [activeBookId, setActiveBookId] = useState<string | null>(initial.activeBookId);
-  const [settings, setSettings] = useState<VoiceSettings>(initial.settings);
+  const [settings, setSettings] = useState<VoiceSettings>(() => loadBootSettings(initial.settings));
   const [weeklyMinutes, setWeeklyMinutes] = useState<number[]>(initial.weeklyMinutes);
   const [audiobookshelf, setAudiobookshelf] = useState<AudiobookshelfConfig | null>(
     initial.audiobookshelf,
@@ -309,15 +327,71 @@ export const App: React.FC = () => {
     return appPalette;
   }, [settings.coverColors, heroCandidate?.coverUrl, coverSeeds, baseDark, appPalette]);
 
-  // Apply root Material 3 CSS variables (cover theme takes over when viewing immersive player or bookmarks!)
+  // Apply root Material 3 CSS variables synchronously BEFORE browser paint (zero white flash!)
   const activeRootPalette =
     navTab === "player" || navTab === "bookmarks" ? activeCoverPalette : appPalette;
+  const effectiveDark = (navTab === "player" && sleepActive) || baseDark;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
     applyPaletteToRoot(activeRootPalette);
-    document.documentElement.dataset.theme =
-      navTab === "player" && sleepActive ? "dark" : baseDark ? "dark" : "light";
-  }, [activeRootPalette, baseDark, navTab, sleepActive]);
+    root.style.backgroundColor = activeRootPalette.surface;
+    root.dataset.theme = effectiveDark ? "dark" : "light";
+    root.style.colorScheme = effectiveDark ? "dark" : "light";
+    // Flush styles atomically in a single frame while transitions are suppressed
+    void root.offsetHeight;
+    const raf = requestAnimationFrame(() => {
+      root.classList.remove("theme-switching");
+    });
+
+    // Keep native Win32/WebView2 backing surface synchronized with current theme surface
+    DesktopBridge.setWindowBackground(activeRootPalette.surface).catch(() => {});
+
+    // Persist fast-boot theme snapshot for instant, flicker-free next startup
+    try {
+      localStorage.setItem(
+        THEME_BOOT_KEY,
+        JSON.stringify({
+          themeMode: settings.themeMode,
+          colorScheme: settings.colorScheme,
+          pureBlack: settings.pureBlack,
+          coverColors: settings.coverColors,
+          lightPalette: VoiceEngine.deriveSchemePalette(settings.colorScheme, false, false),
+          darkPalette: VoiceEngine.deriveSchemePalette(
+            settings.colorScheme,
+            true,
+            settings.pureBlack,
+          ),
+        }),
+      );
+    } catch {}
+
+    return () => {
+      cancelAnimationFrame(raf);
+      root.classList.remove("theme-switching");
+    };
+  }, [
+    activeRootPalette,
+    effectiveDark,
+    settings.themeMode,
+    settings.colorScheme,
+    settings.pureBlack,
+    settings.coverColors,
+  ]);
+
+  // Reveal the native window only after persisted state + exact saved theme have painted
+  const windowRevealedRef = useRef(false);
+  useEffect(() => {
+    if (!hydrated || windowRevealedRef.current) return;
+    windowRevealedRef.current = true;
+    const raf1 = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        DesktopBridge.showWindow().catch(() => {});
+      });
+    });
+    return () => cancelAnimationFrame(raf1);
+  }, [hydrated]);
 
   // History helper
   const pushHistory = useCallback(

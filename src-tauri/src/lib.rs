@@ -19,7 +19,8 @@ use sync::{
     SyncFile,
 };
 use tauri::http::{header, Response, StatusCode};
-use tauri::{AppHandle, Manager};
+use tauri::window::Color;
+use tauri::{AppHandle, Manager, Theme};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 
@@ -674,6 +675,32 @@ fn app_paths(app: &AppHandle) -> (PathBuf, PathBuf, PathBuf) {
     (base, state_file, covers_dir)
 }
 
+fn parse_hex_color(hex: &str) -> Option<Color> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+    Some(Color(r, g, b, 255))
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+#[tauri::command]
+fn set_window_background(app: AppHandle, hex: String) {
+    if let (Some(win), Some(color)) = (app.get_webview_window("main"), parse_hex_color(&hex)) {
+        let _ = win.set_background_color(Some(color));
+    }
+}
+
 #[tauri::command]
 fn get_device_id(app: AppHandle) -> String {
     let (base, _, _) = app_paths(&app);
@@ -1200,10 +1227,62 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                // Pre-paint the native Win32/WebView2 backing surface with the exact saved
+                // theme surface color before showing the window (eliminates startup white flash).
+                let (_, state_file, _) = app_paths(app.handle());
+                let saved: Option<Value> = fs::read_to_string(&state_file)
+                    .ok()
+                    .and_then(|t| serde_json::from_str(&t).ok());
+                let theme_mode = saved
+                    .as_ref()
+                    .and_then(|v| v.pointer("/settings/themeMode"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("FollowSystem");
+                let color_scheme = saved
+                    .as_ref()
+                    .and_then(|v| v.pointer("/settings/colorScheme"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("VoiceBlue");
+                let pure_black = saved
+                    .as_ref()
+                    .and_then(|v| v.pointer("/settings/pureBlack"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let is_dark = match theme_mode {
+                    "Dark" => true,
+                    "Light" => false,
+                    _ => matches!(win.theme(), Ok(Theme::Dark)),
+                };
+                let pal = engine::derive_palette(
+                    engine::scheme_seed(color_scheme),
+                    is_dark,
+                    pure_black,
+                    false,
+                );
+                if let Some(bg) = parse_hex_color(&pal.surface) {
+                    let _ = win.set_background_color(Some(bg));
+                }
+                let _ = win.set_theme(Some(if is_dark { Theme::Dark } else { Theme::Light }));
+
+                // Safety fallback: ensure window always becomes visible even if WebView startup stalls
+                let win_fallback = win.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                    if !win_fallback.is_visible().unwrap_or(true) {
+                        let _ = win_fallback.show();
+                    }
+                });
+            }
+            Ok(())
+        })
         .register_uri_scheme_protocol("voice-media", |ctx, req| {
             handle_media_request(ctx.app_handle(), req)
         })
         .invoke_handler(tauri::generate_handler![
+            show_main_window,
+            set_window_background,
             get_device_id,
             load_state,
             save_state,
