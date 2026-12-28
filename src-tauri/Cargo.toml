@@ -1,6 +1,6 @@
 [package]
 name = "voice-desktop"
-version = "1.0.0"
+version = "1.0.1"
 description = "Voice Audiobook Player for Desktop"
 authors = ["Voice Desktop"]
 edition = "2021"

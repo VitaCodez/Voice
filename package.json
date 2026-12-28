@@ -1,6 +1,6 @@
 {
   "name": "voice-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Voice Audiobook Player for Desktop — lightweight native Tauri 2 + Rust audiobook player",
   "scripts": {
     "dev:web": "vite",
